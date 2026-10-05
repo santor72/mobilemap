@@ -8,10 +8,10 @@
 
 | # | Тема | Решение |
 |---|---|---|
-| Слои | Два raster | `network` = все линии кроме «Линии столбов»; `poles` = только «Линии столбов» |
+| Слои | Два raster | `network` = все линии кроме имён из `LINE_TILE_POLES_LAYER_NAME`; `poles` = только эти слои |
 | Районы UI | Чекбоксы GIS-слоёв | Режут **только точки**; линии районов всегда в `network` |
 | UI линий | Отдельно от районов | Два чекбокса: network / poles; **poles по умолчанию выключены** |
-| Имя poles | Env | `LINE_TILE_POLES_LAYER_NAME=Линии столбов` |
+| Имя poles | Env | `LINE_TILE_POLES_LAYER_NAME=Линии столбов,Столбы-Дмитров` (через запятую; эти слои и чекбокс poles выключены по умолчанию) |
 | Auth тайлов | Периметр | «Открытые» versioned URL (без Basic/HMAC на tile). Доступ ограничивает сеть/периметр приложения |
 | Хранение | MVP | Volume `TILE_CACHE_DIR`; отдаёт **api** (StaticFiles/route). Позже можно унести на nginx, URL не менять |
 | Версии / GC | Каталоги | Генерация в новую `{version}/` → atomic switch `maps.lines_tile_version` → держать previous → удалить старше |
@@ -69,7 +69,7 @@ Layout на диске:
 ```env
 LINE_RENDER=vector
 TILE_CACHE_DIR=/var/lib/mobilemap/tiles
-LINE_TILE_POLES_LAYER_NAME=Линии столбов
+LINE_TILE_POLES_LAYER_NAME=Линии столбов,Столбы-Дмитров
 TILE_Z_MIN=10
 TILE_Z_MAX=15
 ```

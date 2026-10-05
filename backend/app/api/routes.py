@@ -84,6 +84,7 @@ async def public_config(
         "tile_z_min": settings.tile_z_min,
         "tile_z_max": settings.tile_z_max,
         "line_tile_poles_layer_name": settings.line_tile_poles_layer_name,
+        "line_tile_poles_layer_names": settings.line_tile_poles_layer_names,
     }
 
 

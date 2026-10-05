@@ -264,6 +264,18 @@ def _parse_geojson_line(
     return out
 
 
+def _poles_layer_sql(settings: Settings, layer: TileLayer, params: list[Any]) -> str:
+    """Keep named pole layers out of the default-on network overlay.
+
+    NULL layer names stay on network (same as the old IS DISTINCT FROM match).
+    """
+    params.append(settings.line_tile_poles_layer_names)
+    idx = len(params)
+    if layer == "poles":
+        return f"AND l.name = ANY(${idx}::text[])"
+    return f"AND NOT (l.name = ANY(${idx}::text[]) IS TRUE)"
+
+
 def _lines_from_rows(rows: list[Any], *, poles: bool) -> list[LineGeom]:
     lines: list[LineGeom] = []
     for row in rows:
@@ -286,8 +298,6 @@ async def _load_lines(
 ) -> list[LineGeom]:
     tol_m = settings.simplify_tolerance_meters(zoom)
     class_mode = settings.line_class_mode(zoom) if layer == "network" else "all"
-    poles_name = settings.line_tile_poles_layer_name
-
     params: list[Any] = [map_id]
     if tol_m > 0:
         params.append(tol_m)
@@ -295,12 +305,7 @@ async def _load_lines(
     else:
         geom_expr = "ST_Transform(f.geom, 3857)"
 
-    if layer == "poles":
-        params.append(poles_name)
-        layer_sql = f"AND l.name = ${len(params)}"
-    else:
-        params.append(poles_name)
-        layer_sql = f"AND l.name IS DISTINCT FROM ${len(params)}"
+    layer_sql = _poles_layer_sql(settings, layer, params)
 
     class_sql = ""
     if class_mode == "backbone":
@@ -459,7 +464,6 @@ async def _load_lines_for_bbox(
 ) -> list[LineGeom]:
     tol_m = settings.simplify_tolerance_meters(zoom)
     class_mode = settings.line_class_mode(zoom) if layer == "network" else "all"
-    poles_name = settings.line_tile_poles_layer_name
     pad = 0.002
     west, south, east, north = (
         bounds.west - pad,
@@ -475,12 +479,7 @@ async def _load_lines_for_bbox(
     else:
         geom_expr = "ST_Transform(f.geom, 3857)"
 
-    if layer == "poles":
-        params.append(poles_name)
-        layer_sql = f"AND l.name = ${len(params)}"
-    else:
-        params.append(poles_name)
-        layer_sql = f"AND l.name IS DISTINCT FROM ${len(params)}"
+    layer_sql = _poles_layer_sql(settings, layer, params)
 
     class_sql = ""
     if class_mode == "backbone":

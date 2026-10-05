@@ -231,6 +231,16 @@ function renderLineTileControls(): void {
   }
 }
 
+function polesLayerNames(): Set<string> {
+  const names = config.line_tile_poles_layer_names ?? [];
+  return new Set(names.map((name) => name.trim()).filter(Boolean));
+}
+
+function defaultSelectedLayerIds(rows: LayerRow[]): Set<string> {
+  const off = polesLayerNames();
+  return new Set(rows.filter((row) => !off.has(row.name)).map((row) => row.id));
+}
+
 async function loadLayersForMap(mapId: string): Promise<void> {
   const { rows } = await api.listLayers(mapId);
   layers = rows;
@@ -239,10 +249,10 @@ async function loadLayersForMap(mapId: string): Promise<void> {
     const known = new Set(rows.map((r) => r.id));
     selectedLayerIds = new Set(saved.filter((id) => known.has(id)));
     if (selectedLayerIds.size === 0) {
-      selectedLayerIds = new Set(rows.map((r) => r.id));
+      selectedLayerIds = defaultSelectedLayerIds(rows);
     }
   } else {
-    selectedLayerIds = new Set(rows.map((r) => r.id));
+    selectedLayerIds = defaultSelectedLayerIds(rows);
   }
   lineTilePrefs = loadLineTiles(mapId);
   renderLayers();

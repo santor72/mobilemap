@@ -40,6 +40,18 @@ def parse_line_classes_table(raw: str) -> list[tuple[int, LineClassMode]]:
     return pairs
 
 
+def parse_layer_name_list(raw: str) -> list[str]:
+    """Parse comma-separated GIS layer names; keep original spelling."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in (raw or "").split(","):
+        name = part.strip()
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
 def parse_icon_name_list(raw: str) -> list[str]:
     """Parse comma-separated icon names; normalize like sync naming."""
     out: list[str] = []
@@ -110,8 +122,12 @@ class Settings(BaseSettings):
     tile_cache_dir: str = Field(
         default="/var/lib/mobilemap/tiles", alias="TILE_CACHE_DIR"
     )
+    # Extra GIS layer names for the poles overlay, comma-separated.
+    # Built-in names below are always included, so an older .env value
+    # (`Линии столбов` only) still keeps «Столбы-Дмитров» off by default.
     line_tile_poles_layer_name: str = Field(
-        default="Линии столбов", alias="LINE_TILE_POLES_LAYER_NAME"
+        default="Линии столбов,Столбы-Дмитров",
+        alias="LINE_TILE_POLES_LAYER_NAME",
     )
     tile_z_min: int = Field(default=10, alias="TILE_Z_MIN")
     tile_z_max: int = Field(default=15, alias="TILE_Z_MAX")
@@ -141,6 +157,12 @@ class Settings(BaseSettings):
     @property
     def simplify_table(self) -> list[tuple[int, float]]:
         return parse_simplify_table(self.gis_line_simplify_meters)
+
+    @property
+    def line_tile_poles_layer_names(self) -> list[str]:
+        """GIS line layers rendered as the poles overlay and unchecked by default."""
+        builtin = "Линии столбов,Столбы-Дмитров"
+        return parse_layer_name_list(f"{builtin},{self.line_tile_poles_layer_name}")
 
     @property
     def point_overview_icons(self) -> list[str]:

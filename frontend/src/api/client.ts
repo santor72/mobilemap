@@ -23,6 +23,8 @@ export type AppConfig = {
   tile_z_min?: number;
   tile_z_max?: number;
   line_tile_poles_layer_name?: string;
+  /** GIS layer names drawn into the poles overlay and unchecked until the user enables them. */
+  line_tile_poles_layer_names?: string[];
 };
 
 /** Mirror backend Settings.point_overview_allowlist / points_interactive_at_zoom. */
