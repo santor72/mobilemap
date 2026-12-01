@@ -1,0 +1,22 @@
+# Run next to tochka-gis Postgres (same Docker network as their db).
+# Do not publish GIS Postgres. Expose only this service to the mobilemap sync host/VPN.
+name: optics-dump
+services:
+  optics-dump:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Prefer OPTICS_DUMP_DATABASE_URL; DATABASE_URL also accepted by the app.
+      DATABASE_URL: ${OPTICS_DUMP_DATABASE_URL:?set OPTICS_DUMP_DATABASE_URL to RO DSN}
+      OPTICS_DUMP_TOKEN: ${OPTICS_DUMP_TOKEN:?set OPTICS_DUMP_TOKEN}
+    ports:
+      # Bind to loopback on the GIS host by default; open via VPN/SSH, not the public internet.
+      - "127.0.0.1:8090:8090"
+    # Join the GIS compose network and depend on its db service name, e.g.:
+    # depends_on:
+    #   - db
+    # networks:
+    #   - tochka-gis-local_default
+# networks:
+#   tochka-gis-local_default:
+#     external: true

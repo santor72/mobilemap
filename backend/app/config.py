@@ -136,6 +136,12 @@ class Settings(BaseSettings):
     database_url: str = Field(default="", alias="DATABASE_URL")
     sync_token: str = Field(default="", alias="SYNC_TOKEN")
 
+    optics_source_url: str = Field(default="", alias="OPTICS_SOURCE_URL")
+    optics_source_token: str = Field(default="", alias="OPTICS_SOURCE_TOKEN")
+    optics_source_timeout_seconds: float = Field(
+        default=120.0, alias="OPTICS_SOURCE_TIMEOUT_SECONDS"
+    )
+
     asset_cache_dir: str = Field(default="/tmp/mobilemap-assets", alias="ASSET_CACHE_DIR")
 
     # Vision naming for icons (same names as get_iconname.py)

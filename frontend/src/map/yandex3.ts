@@ -119,6 +119,7 @@ export function createYandex3Provider(): MapProvider {
   let ymaps3: any = null;
   let linesCollection: any = null;
   let pointsCollection: any = null;
+  let fiberCollection: any = null;
   let debounceTimer: number | null = null;
   let viewportHandler: ((viewport: Viewport) => void) | null = null;
   let activeGeneration = 0;
@@ -187,8 +188,10 @@ export function createYandex3Provider(): MapProvider {
 
       linesCollection = new YMapCollection({});
       pointsCollection = new YMapCollection({});
+      fiberCollection = new YMapCollection({});
       map.addChild(linesCollection);
       map.addChild(pointsCollection);
+      map.addChild(fiberCollection);
 
       if (YMapZoomControl) {
         map.addChild(
@@ -230,6 +233,65 @@ export function createYandex3Provider(): MapProvider {
 
     setLineTiles(_config) {
       /* raster line tiles: yandex21 only in MVP */
+    },
+
+    setFiberPath(features) {
+      if (!ymaps3 || !map) return;
+      const { YMapCollection, YMapFeature, YMapMarker } = ymaps3;
+      clearCollection(fiberCollection);
+      fiberCollection = new YMapCollection({});
+      map.addChild(fiberCollection);
+      if (!features?.length) return;
+      const boundsPts: number[][] = [];
+      for (const f of features) {
+        const g = f.geometry;
+        if (!g) continue;
+        if (g.type === "Point" && Array.isArray(g.coordinates)) {
+          const coords = g.coordinates as number[];
+          boundsPts.push(coords);
+          const el = document.createElement("div");
+          el.className = "mm-fiber-point";
+          fiberCollection.addChild(new YMapMarker({ coordinates: coords }, el));
+        } else if (g.type === "LineString" && Array.isArray(g.coordinates)) {
+          const coords = g.coordinates as number[][];
+          for (const c of coords) boundsPts.push(c);
+          fiberCollection.addChild(
+            new YMapFeature({
+              id: `fiber-${String(f.properties?.id ?? boundsPts.length)}`,
+              geometry: { type: "LineString", coordinates: coords },
+              style: {
+                stroke: [
+                  {
+                    width: 6,
+                    color: "rgba(255, 109, 0, 0.9)",
+                    dash:
+                      f.properties?.schematic === true ? [2, 2] : undefined,
+                  },
+                ],
+              },
+            }),
+          );
+        }
+      }
+      if (boundsPts.length >= 2) {
+        let minLon = boundsPts[0][0];
+        let minLat = boundsPts[0][1];
+        let maxLon = boundsPts[0][0];
+        let maxLat = boundsPts[0][1];
+        for (const [lon, lat] of boundsPts) {
+          minLon = Math.min(minLon, lon);
+          maxLon = Math.max(maxLon, lon);
+          minLat = Math.min(minLat, lat);
+          maxLat = Math.max(maxLat, lat);
+        }
+        map.setLocation({
+          bounds: [
+            [minLon, minLat],
+            [maxLon, maxLat],
+          ],
+          duration: 300,
+        });
+      }
     },
 
     cancelRender() {

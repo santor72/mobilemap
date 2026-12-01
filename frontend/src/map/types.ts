@@ -20,6 +20,14 @@ export type MapProvider = {
   getViewport(): Viewport;
   /** Raster line overlays (yandex21). Pass null to remove. No-op on providers without support. */
   setLineTiles(config: LineTilesConfig | null): void;
+  /** Optical fiber path overlay (GeoJSON features). Pass null/empty to clear. */
+  setFiberPath(
+    features: Array<{
+      type: "Feature";
+      geometry: { type: string; coordinates: number[] | number[][] };
+      properties?: Record<string, unknown>;
+    }> | null,
+  ): void;
   renderFeatures(
     data: FeaturesResponse,
     options: {

@@ -74,6 +74,9 @@ backend python FastApi
 # Источник данных
 `DATA_SOURCE=gis` (прокси) или `postgis` (чтение из PG после sync). См. docs/postgis.md.
 
+# Оптика (read-only)
+Схема коммутации и трассировка волокна: dump sidecar у PG tochka-gis → sync в локальные `optical_*` → API/UI. См. docs/optics.md. Правки схем не делаем.
+
 
 # Картопровайдер
 Переключение: MAP_PROVIDER=yandex21|yandex3.

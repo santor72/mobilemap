@@ -10,6 +10,8 @@ from app.data.gis_reader import GisError, GisReader
 from app.data.processing import extract_style
 from app.db import get_pool
 from app.sync.icons import IconSyncPipeline
+from app.sync.optics_apply import apply_optical_dump
+from app.sync.optics_source import OpticsSourceClient
 
 MAX_SUBDIVIDE_DEPTH = 8
 MIN_CELL_DEG = 0.002  # ~200m
@@ -123,6 +125,7 @@ class MapSyncService:
             except GisError as exc:
                 if exc.code == "MAP_EMPTY":
                     await self._swap_empty(pool, run_id, map_id, map_row, layers)
+                    stats["optics"] = await self._sync_optics(pool, map_id)
                     return await self._finish(pool, run_id, "ok", stats)
                 raise
 
@@ -230,6 +233,7 @@ class MapSyncService:
                     self._settings, self._gis
                 ).sync_map_icons(map_id)
                 stats["icons"] = icon_stats
+            stats["optics"] = await self._sync_optics(pool, map_id)
             return await self._finish(pool, run_id, "ok", stats)
         except Exception as exc:
             await self._finish(pool, run_id, "error", stats, error=str(exc))
@@ -274,6 +278,24 @@ class MapSyncService:
                 await conn.execute(
                     "DELETE FROM features_staging WHERE sync_run_id = $1", run_id
                 )
+
+    async def _sync_optics(self, pool: Any, map_id: str) -> dict[str, Any]:
+        source = OpticsSourceClient(self._settings)
+        if not source.enabled:
+            return {"skipped": True, "reason": "OPTICS_SOURCE_URL unset"}
+        version = await source.version(map_id)
+        fingerprint = str(version.get("fingerprint") or "")
+        prev = await pool.fetchval(
+            "SELECT fingerprint FROM optical_sync_state WHERE map_id = $1::uuid",
+            map_id,
+        )
+        if fingerprint and prev == fingerprint:
+            return {"skipped": True, "reason": "unchanged", "fingerprint": fingerprint}
+        dump = await source.dump(map_id)
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                applied = await apply_optical_dump(conn, map_id, dump)
+        return {"skipped": False, **applied}
 
     async def _finish(
         self,

@@ -134,6 +134,7 @@ export function createYandex21Provider(): MapProvider {
   let map: any = null;
   let pointsOm: any = null;
   let linesOm: any = null;
+  let fiberOm: any = null;
   let networkLayer: any = null;
   let polesLayer: any = null;
   let debounceTimer: number | null = null;
@@ -222,8 +223,13 @@ export function createYandex21Provider(): MapProvider {
         clusterize: false,
         syncOverlayInit: false,
       });
+      fiberOm = new window.ymaps.ObjectManager({
+        clusterize: false,
+        syncOverlayInit: false,
+      });
       map.geoObjects.add(linesOm);
       map.geoObjects.add(pointsOm);
+      map.geoObjects.add(fiberOm);
 
       map.events.add("actionend", () => {
         if (!viewportHandler) return;
@@ -292,6 +298,59 @@ export function createYandex21Provider(): MapProvider {
       applyRasterLayers();
       if (config) {
         linesOm?.removeAll();
+      }
+    },
+
+    setFiberPath(features) {
+      if (!fiberOm || !map) return;
+      fiberOm.removeAll();
+      if (!features?.length) return;
+      const objects: any[] = [];
+      const bounds: number[][] = [];
+      for (const f of features) {
+        const g = f.geometry;
+        if (!g) continue;
+        if (g.type === "Point" && Array.isArray(g.coordinates)) {
+          const [lon, lat] = g.coordinates as number[];
+          bounds.push([lat, lon]);
+          objects.push({
+            type: "Feature",
+            id: `fp-${f.properties?.id ?? objects.length}`,
+            geometry: { type: "Point", coordinates: [lat, lon] },
+            properties: {},
+            options: {
+              preset: "islands#orangeCircleDotIcon",
+            },
+          });
+        } else if (g.type === "LineString" && Array.isArray(g.coordinates)) {
+          const coords = (g.coordinates as number[][]).map(([lon, lat]) => {
+            bounds.push([lat, lon]);
+            return [lat, lon];
+          });
+          objects.push({
+            type: "Feature",
+            id: `fl-${f.properties?.id ?? objects.length}`,
+            geometry: { type: "LineString", coordinates: coords },
+            properties: {},
+            options: {
+              strokeColor: "#ff6d00",
+              strokeWidth: 6,
+              strokeOpacity: 0.9,
+              strokeStyle: f.properties?.schematic ? "dot" : "solid",
+            },
+          });
+        }
+      }
+      if (objects.length) fiberOm.add(objects);
+      if (bounds.length >= 2) {
+        try {
+          map.setBounds(window.ymaps.util.bounds.fromPoints(bounds), {
+            checkZoomRange: true,
+            zoomMargin: 48,
+          });
+        } catch {
+          /* ignore fit errors */
+        }
       }
     },
 

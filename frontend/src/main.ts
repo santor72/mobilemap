@@ -9,6 +9,7 @@ import {
   type LayerRow,
 } from "./api/client";
 import { createMapProvider, type MapProvider, type Viewport } from "./map";
+import { renderOpticalScheme } from "./optics/schemeView";
 import {
   loadLayerIds,
   loadLineTiles,
@@ -31,6 +32,8 @@ const layersList = document.querySelector<HTMLDivElement>("#layers-list")!;
 const lineTilesList = document.querySelector<HTMLDivElement>("#line-tiles-list")!;
 const statusEl = document.querySelector<HTMLDivElement>("#status")!;
 const cardEl = document.querySelector<HTMLElement>("#card")!;
+const opticalEl = document.querySelector<HTMLDivElement>("#optical-scheme")!;
+const fiberBannerEl = document.querySelector<HTMLDivElement>("#fiber-path-banner")!;
 const mapContainer = document.querySelector<HTMLDivElement>("#map")!;
 
 let api: Api;
@@ -69,6 +72,53 @@ function closeCard(): void {
   cardEl.innerHTML = "";
 }
 
+function closeOpticalScheme(): void {
+  opticalEl.classList.add("hidden");
+  opticalEl.innerHTML = "";
+}
+
+function clearFiberPath(): void {
+  fiberBannerEl.classList.add("hidden");
+  fiberBannerEl.innerHTML = "";
+  mapProvider?.setFiberPath(null);
+}
+
+async function showFiberPath(fiberId: string, side: number): Promise<void> {
+  try {
+    const trace = await api.traceFiber(fiberId, side);
+    closeOpticalScheme();
+    closeCard();
+    mapProvider.setFiberPath(trace.shapes);
+    const hops = trace.hops.length;
+    fiberBannerEl.innerHTML = `
+      <span><b>Путь волокна</b> · ${hops} участок(ов)</span>
+      <button type="button" class="fiber-hide">Скрыть</button>
+    `;
+    fiberBannerEl.classList.remove("hidden");
+    fiberBannerEl.querySelector(".fiber-hide")?.addEventListener("click", () => {
+      clearFiberPath();
+    });
+  } catch (err) {
+    setStatus(err instanceof Error ? err.message : "Ошибка трассировки", true);
+  }
+}
+
+async function openOpticalScheme(featureId: string): Promise<void> {
+  try {
+    const scheme = await api.getOpticalScheme(featureId);
+    closeCard();
+    renderOpticalScheme(opticalEl, scheme, (fiberId, side) => {
+      void showFiberPath(fiberId, side);
+    });
+    opticalEl.querySelector(".optical-close")?.addEventListener("click", () => {
+      closeOpticalScheme();
+    });
+    opticalEl.classList.remove("hidden");
+  } catch (err) {
+    setStatus(err instanceof Error ? err.message : "Ошибка схемы", true);
+  }
+}
+
 async function openCard(featureId: string): Promise<void> {
   try {
     const detail = await api.getFeature(featureId);
@@ -77,8 +127,12 @@ async function openCard(featureId: string): Promise<void> {
       <h2>${escapeHtml(detail.title || detail.id)}</h2>
       <p>${escapeHtml(detail.layer_name || "")}${detail.number != null ? ` · №${detail.number}` : ""}</p>
       <p>${escapeHtml(detail.description || "Нет описания")}</p>
+      ${detail.optical ? `<button type="button" class="optical-open">Схема коммутации</button>` : ""}
     `;
     cardEl.querySelector(".close")?.addEventListener("click", closeCard);
+    cardEl.querySelector(".optical-open")?.addEventListener("click", () => {
+      void openOpticalScheme(featureId);
+    });
     cardEl.classList.remove("hidden");
   } catch (err) {
     setStatus(err instanceof Error ? err.message : "Ошибка карточки", true);

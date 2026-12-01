@@ -270,12 +270,82 @@ async def feature_detail(
     feature_id: str,
     _: Annotated[str, Depends(require_basic_auth)],
     reader: Reader = Depends(get_reader),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     try:
         raw = await reader.get_feature(feature_id)
     except GisError as exc:
         _raise_gis(exc)
-    return normalize_feature_detail(raw)
+    detail = normalize_feature_detail(raw)
+    detail["optical"] = False
+    if settings.database_url:
+        from app.db import get_pool
+        from app.optics.store import has_optical_node
+
+        pool = get_pool()
+        if pool is not None:
+            detail["optical"] = await has_optical_node(pool, feature_id)
+    return detail
+
+
+@router.get("/features/{feature_id}/optical")
+async def feature_optical_scheme(
+    feature_id: str,
+    _: Annotated[str, Depends(require_basic_auth)],
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    if not settings.database_url:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "DATABASE_URL is not set"},
+        )
+    from app.db import get_pool
+    from app.optics.store import scheme_for_feature
+
+    pool = get_pool()
+    if pool is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "Database pool unavailable"},
+        )
+    scheme = await scheme_for_feature(pool, feature_id)
+    if scheme is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "OPTICAL_NOT_FOUND", "error": "У этой точки нет схемы коммутации"},
+        )
+    return scheme
+
+
+@router.get("/optical/fibers/{fiber_id}/trace")
+async def optical_fiber_trace(
+    fiber_id: str,
+    _: Annotated[str, Depends(require_basic_auth)],
+    side: Annotated[int, Query(ge=1, le=2)],
+    settings: Settings = Depends(get_settings),
+    lambda_nm: Annotated[int | None, Query(alias="lambda")] = None,
+) -> dict:
+    if not settings.database_url:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "DATABASE_URL is not set"},
+        )
+    from app.db import get_pool
+    from app.optics.store import trace_fiber_shapes
+
+    pool = get_pool()
+    if pool is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "Database pool unavailable"},
+        )
+    traced = await trace_fiber_shapes(pool, fiber_id, side, lambda_nm)
+    if traced is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "FIBER_NOT_FOUND", "error": "Волокно не найдено"},
+        )
+    return traced
 
 
 @router.get("/assets/{asset_id}")
