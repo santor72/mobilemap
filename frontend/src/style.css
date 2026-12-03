@@ -275,6 +275,7 @@ body,
 }
 
 .optical-scheme-toolbar button,
+.optical-pick button,
 .fiber-path-banner button {
   border: 1px solid #546e7a;
   background: #263238;
@@ -282,6 +283,13 @@ body,
   border-radius: 8px;
   padding: 0.35rem 0.6rem;
   cursor: pointer;
+}
+
+.optical-pick button.optical-show-map {
+  border-color: #ff6d00;
+  background: #e65100;
+  color: #fff3e0;
+  font-weight: 600;
 }
 
 .optical-scheme-scroll {
@@ -301,6 +309,52 @@ body,
 
 .optical-scheme-scroll svg:active {
   cursor: grabbing;
+}
+
+.optical-fiber,
+.optical-port {
+  outline: none;
+}
+
+.optical-port.is-selected circle {
+  filter: drop-shadow(0 0 4px rgba(255, 109, 0, 0.8));
+}
+
+.optical-link {
+  pointer-events: stroke;
+}
+
+.optical-pick {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55rem 0.8rem;
+  border-top: 1px solid #37474f;
+  background: #15252c;
+}
+
+.optical-pick.hidden {
+  display: none;
+}
+
+.optical-pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #cfd8dc;
+}
+
+.optical-pick-text strong {
+  color: #ffe0b2;
+}
+
+.optical-pick-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-shrink: 0;
 }
 
 .optical-hint {
@@ -326,6 +380,12 @@ body,
   padding: 0.5rem 0.7rem;
   color: #ffe0b2;
   font-size: 0.85rem;
+}
+
+.fiber-path-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-shrink: 0;
 }
 
 .fiber-path-banner.hidden {

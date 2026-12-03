@@ -5,8 +5,9 @@ services:
   optics-dump:
     build: .
     restart: unless-stopped
+    # Host/project .env uses OPTICS_DUMP_DATABASE_URL (see .env.sample).
+    # Inside the container the app reads DATABASE_URL (also accepts OPTICS_DUMP_DATABASE_URL).
     environment:
-      # Prefer OPTICS_DUMP_DATABASE_URL; DATABASE_URL also accepted by the app.
       DATABASE_URL: ${OPTICS_DUMP_DATABASE_URL:?set OPTICS_DUMP_DATABASE_URL to RO DSN}
       OPTICS_DUMP_TOKEN: ${OPTICS_DUMP_TOKEN:?set OPTICS_DUMP_TOKEN}
     ports:

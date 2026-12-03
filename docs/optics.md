@@ -12,7 +12,28 @@
    - `GET /api/features/{id}` → `optical: true|false`
    - `GET /api/features/{id}/optical` → схема
    - `GET /api/optical/fibers/{id}/trace?side=1|2` → hops + GeoJSON
+   - `GET /api/optical/devices` / `GET /api/maps/{map_id}/optical/devices` → host/ip + lon/lat узла (ETL, напр. NetBox)
 4. UI: кнопка в карточке → SVG-схема → тап волокна → оранжевый путь на карте.
+
+### Выгрузка устройств
+
+Устройства остаются частью схемы; на карте отдельных точек нет. Координаты = геометрия узла (`node`).
+
+```http
+GET /api/optical/devices?require_ip=true&require_coords=true
+GET /api/maps/{map_id}/optical/devices?require_ip=true
+Authorization: Basic …
+```
+
+Query:
+
+| Параметр | Смысл |
+|---|---|
+| `map_id` | только на `/optical/devices` — ограничить картой |
+| `require_ip` | только строки с непустым `ip` |
+| `require_coords` | только строки с `lon`/`lat` |
+
+Поля строки: `id`, `map_id`, `node_id`, `node_title`, `kind`, `model`, `name`, `host`, `ip`, `lon`, `lat`.
 
 ## Конфиг
 
@@ -25,3 +46,5 @@
 ## Sidecar
 
 Инструкция: [`optics-dump/README.md`](../optics-dump/README.md). RO-роль: [`optics-dump/sql/ro_role.sample.sql`](../optics-dump/sql/ro_role.sample.sql).
+
+Env sidecar: `OPTICS_DUMP_DATABASE_URL` + `OPTICS_DUMP_TOKEN` (см. `optics-dump/.env.sample`); compose прокидывает DSN в контейнер как `DATABASE_URL`.

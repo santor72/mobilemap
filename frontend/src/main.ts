@@ -6,10 +6,14 @@ import {
   pointsInteractiveAtZoom,
   type Api,
   type AppConfig,
+  type FiberTrace,
   type LayerRow,
+  type OpticalScheme,
 } from "./api/client";
 import { createMapProvider, type MapProvider, type Viewport } from "./map";
-import { renderOpticalScheme } from "./optics/schemeView";
+import { fiberColor } from "./optics/palette";
+import { fiberArrivalLabel, fiberFromReach } from "./optics/reach";
+import { renderOpticalScheme, setOpticalPickPanel } from "./optics/schemeView";
 import {
   loadLayerIds,
   loadLineTiles,
@@ -49,6 +53,26 @@ let renderGeneration = 0;
 let auth: BasicAuth;
 /** Skip saving viewport while we programmatically position the map. */
 let suppressViewportPersist = false;
+/** Feature id of the open optical scheme (for reopen from fiber banner). */
+let opticalFeatureId: string | null = null;
+let opticalScheme: OpticalScheme | null = null;
+let opticalPick:
+  | {
+      fiberId: string;
+      side: number;
+      number: number;
+      colorName: string;
+      cableTitle: string;
+      arrival: string | null;
+      fromEndKey: string | null;
+      fromEndTitle: string | null;
+      trace: FiberTrace | null;
+      loading: boolean;
+      error: string | null;
+    }
+  | null = null;
+let fiberBannerFeatureId: string | null = null;
+let fiberTraceRequest = 0;
 
 function setStatus(text: string, warn = false): void {
   statusEl.textContent = text;
@@ -75,31 +99,176 @@ function closeCard(): void {
 function closeOpticalScheme(): void {
   opticalEl.classList.add("hidden");
   opticalEl.innerHTML = "";
+  opticalFeatureId = null;
+  opticalScheme = null;
+  opticalPick = null;
+  delete opticalEl.dataset.opticalViewport;
 }
 
 function clearFiberPath(): void {
   fiberBannerEl.classList.add("hidden");
   fiberBannerEl.innerHTML = "";
+  fiberBannerFeatureId = null;
   mapProvider?.setFiberPath(null);
 }
 
-async function showFiberPath(fiberId: string, side: number): Promise<void> {
+function showFiberBanner(trace: FiberTrace, featureId: string): void {
+  fiberBannerFeatureId = featureId;
+  mapProvider.setFiberPath(trace.shapes);
+  const hops = trace.hops.length;
+  fiberBannerEl.innerHTML = `
+    <span><b>Путь волокна</b> · ${hops} участок(ов)</span>
+    <span class="fiber-path-actions">
+      <button type="button" class="fiber-reopen-scheme">Схема</button>
+      <button type="button" class="fiber-hide">Скрыть</button>
+    </span>
+  `;
+  fiberBannerEl.classList.remove("hidden");
+  fiberBannerEl.querySelector(".fiber-hide")?.addEventListener("click", () => {
+    clearFiberPath();
+  });
+  fiberBannerEl.querySelector(".fiber-reopen-scheme")?.addEventListener("click", () => {
+    const id = fiberBannerFeatureId;
+    if (id) void openOpticalScheme(id);
+  });
+}
+
+function findFiberMeta(
+  scheme: OpticalScheme,
+  fiberId: string,
+  side: number,
+): { number: number; colorName: string; cableTitle: string } | null {
+  for (const end of scheme.ends) {
+    if (end.side !== side) continue;
+    const fiber = end.fibers.find((f) => f.id === fiberId);
+    if (!fiber) continue;
+    return {
+      number: fiber.number,
+      colorName: fiberColor(fiber.color).name,
+      cableTitle: end.name || end.other.title || "Кабель",
+    };
+  }
+  return null;
+}
+
+function mountOpticalScheme(): void {
+  if (!opticalScheme || !opticalFeatureId) return;
+  renderOpticalScheme(opticalEl, opticalScheme, {
+    selectedFiberId: opticalPick?.fiberId ?? null,
+    selectedEndKey: opticalPick?.fromEndKey ?? null,
+    onFiber: (fiberId, side) => {
+      void pickFiber(fiberId, side);
+    },
+    onEnd: (key, title) => {
+      pickFromEnd(key, title);
+    },
+  });
+  opticalEl.querySelector(".optical-close")?.addEventListener("click", () => {
+    closeOpticalScheme();
+  });
+  refreshOpticalPickPanel();
+  opticalEl.classList.remove("hidden");
+}
+
+function refreshOpticalPickPanel(): void {
+  if (!opticalPick) {
+    setOpticalPickPanel(opticalEl, null);
+    return;
+  }
+  const bits = [opticalPick.cableTitle];
+  if (opticalPick.arrival) bits.push(`→ ${opticalPick.arrival}`);
+  if (opticalPick.fromEndTitle) bits.push(`от: ${opticalPick.fromEndTitle}`);
+  setOpticalPickPanel(opticalEl, {
+    title: `Волокно ${opticalPick.number} · ${opticalPick.colorName}`,
+    detail: bits.join(" · "),
+    hops: opticalPick.trace?.hops.length,
+    loading: opticalPick.loading,
+    error: opticalPick.error ?? undefined,
+    onShowMap: opticalPick.trace
+      ? () => {
+          const featureId = opticalFeatureId;
+          const trace = opticalPick?.trace;
+          if (!featureId || !trace) return;
+          closeOpticalScheme();
+          closeCard();
+          showFiberBanner(trace, featureId);
+        }
+      : undefined,
+    onClear: () => {
+      opticalPick = null;
+      mountOpticalScheme();
+    },
+  });
+}
+
+function pickFromEnd(key: string, title: string): void {
+  if (!opticalScheme) return;
+  if (key.startsWith("fiber:")) {
+    const parts = key.split(":");
+    const fiberId = parts[1];
+    const side = Number(parts[2]);
+    if (fiberId && (side === 1 || side === 2)) void pickFiber(fiberId, side, key, title);
+    return;
+  }
+  const hit = fiberFromReach(opticalScheme, [key]);
+  if (!hit) {
+    fiberTraceRequest += 1;
+    opticalPick = null;
+    mountOpticalScheme();
+    setOpticalPickPanel(opticalEl, {
+      title: title || "Порт",
+      detail: "Нет волокна за этим портом (или LC–LC: выберите одно ОВ)",
+      error: "Нет волокна",
+      onClear: () => {
+        opticalPick = null;
+        setOpticalPickPanel(opticalEl, null);
+        mountOpticalScheme();
+      },
+    });
+    return;
+  }
+  void pickFiber(hit.fiberId, hit.side, key, title);
+}
+
+async function pickFiber(
+  fiberId: string,
+  side: number,
+  fromEndKey: string | null = null,
+  fromEndTitle: string | null = null,
+): Promise<void> {
+  if (!opticalScheme || !opticalFeatureId) return;
+  const meta = findFiberMeta(opticalScheme, fiberId, side);
+  if (!meta) return;
+  const request = ++fiberTraceRequest;
+  opticalPick = {
+    fiberId,
+    side,
+    number: meta.number,
+    colorName: meta.colorName,
+    cableTitle: meta.cableTitle,
+    arrival: fiberArrivalLabel(opticalScheme, fiberId, side),
+    fromEndKey,
+    fromEndTitle,
+    trace: null,
+    loading: true,
+    error: null,
+  };
+  mountOpticalScheme();
   try {
     const trace = await api.traceFiber(fiberId, side);
-    closeOpticalScheme();
-    closeCard();
-    mapProvider.setFiberPath(trace.shapes);
-    const hops = trace.hops.length;
-    fiberBannerEl.innerHTML = `
-      <span><b>Путь волокна</b> · ${hops} участок(ов)</span>
-      <button type="button" class="fiber-hide">Скрыть</button>
-    `;
-    fiberBannerEl.classList.remove("hidden");
-    fiberBannerEl.querySelector(".fiber-hide")?.addEventListener("click", () => {
-      clearFiberPath();
-    });
+    if (request !== fiberTraceRequest) return;
+    opticalPick = { ...opticalPick, trace, loading: false, error: null };
+    refreshOpticalPickPanel();
   } catch (err) {
-    setStatus(err instanceof Error ? err.message : "Ошибка трассировки", true);
+    if (request !== fiberTraceRequest) return;
+    opticalPick = {
+      ...opticalPick,
+      trace: null,
+      loading: false,
+      error: err instanceof Error ? err.message : "Ошибка трассировки",
+    };
+    refreshOpticalPickPanel();
+    setStatus(opticalPick.error ?? "Ошибка трассировки", true);
   }
 }
 
@@ -107,13 +276,11 @@ async function openOpticalScheme(featureId: string): Promise<void> {
   try {
     const scheme = await api.getOpticalScheme(featureId);
     closeCard();
-    renderOpticalScheme(opticalEl, scheme, (fiberId, side) => {
-      void showFiberPath(fiberId, side);
-    });
-    opticalEl.querySelector(".optical-close")?.addEventListener("click", () => {
-      closeOpticalScheme();
-    });
-    opticalEl.classList.remove("hidden");
+    opticalFeatureId = featureId;
+    opticalScheme = scheme;
+    opticalPick = null;
+    delete opticalEl.dataset.opticalViewport;
+    mountOpticalScheme();
   } catch (err) {
     setStatus(err instanceof Error ? err.message : "Ошибка схемы", true);
   }

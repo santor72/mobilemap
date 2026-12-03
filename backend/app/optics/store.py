@@ -1,10 +1,23 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import asyncpg
 
 from app.optics.network import OpticalGraph, build_graph, node_scheme, trace_fiber
+
+
+def _as_geojson(value: Any) -> dict[str, Any] | None:
+    """asyncpg returns PG json as str unless a codec is registered."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    return value if isinstance(value, dict) else None
 
 
 async def has_optical_node(pool: asyncpg.Pool, feature_id: str) -> bool:
@@ -14,6 +27,77 @@ async def has_optical_node(pool: asyncpg.Pool, feature_id: str) -> bool:
             feature_id,
         )
     )
+
+
+async def list_optical_devices(
+    pool: asyncpg.Pool,
+    *,
+    map_id: str | None = None,
+    require_ip: bool = False,
+    require_coords: bool = False,
+) -> list[dict[str, Any]]:
+    """Devices for external ETL: host/ip + coordinates of the parent node feature."""
+    params: list[Any] = []
+    where = ["TRUE"]
+    if map_id:
+        params.append(map_id)
+        where.append(f"d.map_id = ${len(params)}::uuid")
+    if require_ip:
+        where.append("NULLIF(BTRIM(COALESCE(d.ip, '')), '') IS NOT NULL")
+
+    sql = f"""
+        SELECT
+            d.id::text AS id,
+            d.map_id::text AS map_id,
+            d.node::text AS node_id,
+            d.kind,
+            d.model,
+            d.name,
+            NULLIF(BTRIM(COALESCE(d.host, '')), '') AS host,
+            NULLIF(BTRIM(COALESCE(d.ip, '')), '') AS ip,
+            f.title AS node_title,
+            CASE
+                WHEN f.geom IS NOT NULL AND ST_GeometryType(f.geom) = 'ST_Point'
+                THEN ST_X(f.geom)
+                WHEN f.geom IS NOT NULL
+                THEN ST_X(ST_Centroid(f.geom))
+                ELSE NULL
+            END AS lon,
+            CASE
+                WHEN f.geom IS NOT NULL AND ST_GeometryType(f.geom) = 'ST_Point'
+                THEN ST_Y(f.geom)
+                WHEN f.geom IS NOT NULL
+                THEN ST_Y(ST_Centroid(f.geom))
+                ELSE NULL
+            END AS lat
+        FROM optical_devices d
+        LEFT JOIN features f ON f.id = d.node
+        WHERE {" AND ".join(where)}
+        ORDER BY d.map_id, d.ip NULLS LAST, d.host NULLS LAST, d.id
+    """
+    rows = await pool.fetch(sql, *params)
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        lon = float(r["lon"]) if r["lon"] is not None else None
+        lat = float(r["lat"]) if r["lat"] is not None else None
+        if require_coords and (lon is None or lat is None):
+            continue
+        out.append(
+            {
+                "id": r["id"],
+                "map_id": r["map_id"],
+                "node_id": r["node_id"],
+                "node_title": r["node_title"],
+                "kind": r["kind"],
+                "model": r["model"] or "",
+                "name": r["name"] or "",
+                "host": r["host"],
+                "ip": r["ip"],
+                "lon": lon,
+                "lat": lat,
+            }
+        )
+    return out
 
 
 async def load_graph_for_map(pool: asyncpg.Pool, map_id: str) -> OpticalGraph:
@@ -104,7 +188,12 @@ async def trace_fiber_shapes(
         """,
         node_ids,
     )
-    by_id = {r["id"]: r for r in points}
+    by_id: dict[str, dict[str, Any]] = {}
+    for r in points:
+        geom = _as_geojson(r["geometry"])
+        if not geom:
+            continue
+        by_id[r["id"]] = {"id": r["id"], "title": r["title"], "geometry": geom}
     cable_ids = list({h["cableId"] for h in traced["hops"]})
     routes = await pool.fetch(
         """
@@ -116,9 +205,13 @@ async def trace_fiber_shapes(
         """,
         cable_ids,
     )
-    by_cable = {r["id"]: r["geometry"] for r in routes}
+    by_cable = {
+        r["id"]: geom
+        for r in routes
+        if (geom := _as_geojson(r["geometry"])) is not None
+    }
     shapes: list[dict[str, Any]] = []
-    for p in points:
+    for p in by_id.values():
         shapes.append(
             {
                 "type": "Feature",

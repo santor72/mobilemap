@@ -100,3 +100,65 @@ def test_splice_and_trace_two_cables() -> None:
     assert traced["hops"][0]["from"] == "n1"
     assert traced["hops"][-1]["to"] == "n3"
     assert traced["ends"]["forward"]["kind"] == "open"
+
+
+def test_build_graph_parses_jsonb_strings() -> None:
+    """asyncpg returns JSONB as str unless a codec is registered."""
+    rows = {
+        "nodes": [
+            {"feature_id": "n1", "title": "A", "width": 1000, "height": 1000, "version": 1},
+        ],
+        "cables": [],
+        "fibers": [],
+        "links": [],
+        "crosses": [
+            {
+                "id": "x1",
+                "node": "n1",
+                "ports": 2,
+                "edge": 0,
+                "x": 10,
+                "y": 20,
+                "label": "",
+                "connectors": '{"1:1": 1011, "2:1": 1011}',
+                "cable_side": 1,
+                "port_labels": "{}",
+            }
+        ],
+        "splitters": [],
+        "devices": [
+            {
+                "id": "d1",
+                "node": "n1",
+                "kind": "switch",
+                "model": "",
+                "name": "sw",
+                "host": None,
+                "ip": None,
+                "x": 0,
+                "y": 0,
+                "rotation": 0,
+                "flip": False,
+                "ports": "[]",
+                "status": "{}",
+                "status_at": None,
+            }
+        ],
+        "muxes": [
+            {
+                "id": "m1",
+                "node": "n1",
+                "wavelengths": "[1310, 1550]",
+                "x": 0,
+                "y": 0,
+                "label": "",
+                "port_labels": "{}",
+            }
+        ],
+        "types": [{"name": "1x2", "losses": "[3.5, 3.5]"}],
+    }
+    g = build_graph(rows)
+    assert g.crosses["x1"].connectors == {"1:1": 1011, "2:1": 1011}
+    assert g.devices["d1"].ports == []
+    assert g.muxes["m1"].wavelengths == [1310, 1550]
+    assert g.types["1x2"] == [3.5, 3.5]

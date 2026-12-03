@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -141,8 +142,21 @@ def _port_key(kind: str, ref: str | None, side: int, port: int) -> str:
     return f"{kind}:{ref}:{side}:{port}"
 
 
-def _as_dict(value: Any, default: Any) -> Any:
-    return default if value is None else value
+def _json_value(value: Any, default: Any) -> Any:
+    """Normalize JSONB from asyncpg (often a str) or already-decoded Python values."""
+    if value is None:
+        return default
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        value = bytes(value).decode("utf-8")
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return default
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return default
+    return value
 
 
 def build_graph(rows: dict[str, list[Any]]) -> OpticalGraph:
@@ -201,9 +215,15 @@ def build_graph(rows: dict[str, list[Any]]) -> OpticalGraph:
             x=int(x.get("x") or 0),
             y=int(x.get("y") or 0),
             label=x.get("label") or "",
-            connectors={str(k): int(v) for k, v in (_as_dict(x.get("connectors"), {}) or {}).items()},
+            connectors={
+                str(k): int(v)
+                for k, v in (_json_value(x.get("connectors"), {}) or {}).items()
+            },
             cable_side=int(x.get("cable_side") or 1),
-            port_labels={str(k): str(v) for k, v in (_as_dict(x.get("port_labels"), {}) or {}).items()},
+            port_labels={
+                str(k): str(v)
+                for k, v in (_json_value(x.get("port_labels"), {}) or {}).items()
+            },
         )
     for s in rows.get("splitters") or []:
         g.splitters[str(s["id"])] = Splitter(
@@ -216,14 +236,22 @@ def build_graph(rows: dict[str, list[Any]]) -> OpticalGraph:
             y=int(s.get("y") or 0),
             rotation=int(s.get("rotation") or 0),
             label=s.get("label") or "",
-            connectors={str(k): int(v) for k, v in (_as_dict(s.get("connectors"), {}) or {}).items()},
-            port_labels={str(k): str(v) for k, v in (_as_dict(s.get("port_labels"), {}) or {}).items()},
+            connectors={
+                str(k): int(v)
+                for k, v in (_json_value(s.get("connectors"), {}) or {}).items()
+            },
+            port_labels={
+                str(k): str(v)
+                for k, v in (_json_value(s.get("port_labels"), {}) or {}).items()
+            },
         )
     for t in rows.get("types") or []:
-        losses = t.get("losses") or []
+        losses = _json_value(t.get("losses"), []) or []
         g.types[str(t["name"])] = list(losses)
     for d in rows.get("devices") or []:
         status_at = d.get("status_at")
+        ports = _json_value(d.get("ports"), []) or []
+        status = _json_value(d.get("status"), {}) or {}
         g.devices[str(d["id"])] = Device(
             id=str(d["id"]),
             node=str(d["node"]),
@@ -236,19 +264,23 @@ def build_graph(rows: dict[str, list[Any]]) -> OpticalGraph:
             y=int(d.get("y") or 0),
             rotation=int(d.get("rotation") or 0),
             flip=bool(d.get("flip") or False),
-            ports=list(_as_dict(d.get("ports"), []) or []),
-            status=dict(_as_dict(d.get("status"), {}) or {}),
+            ports=list(ports) if isinstance(ports, list) else [],
+            status=dict(status) if isinstance(status, dict) else {},
             status_at=status_at.isoformat() if hasattr(status_at, "isoformat") else (str(status_at) if status_at else None),
         )
     for m in rows.get("muxes") or []:
+        wavelengths = _json_value(m.get("wavelengths"), []) or []
         g.muxes[str(m["id"])] = Mux(
             id=str(m["id"]),
             node=str(m["node"]),
-            wavelengths=[int(v) for v in (_as_dict(m.get("wavelengths"), []) or [])],
+            wavelengths=[int(v) for v in wavelengths],
             x=int(m.get("x") or 0),
             y=int(m.get("y") or 0),
             label=m.get("label") or "",
-            port_labels={str(k): str(v) for k, v in (_as_dict(m.get("port_labels"), {}) or {}).items()},
+            port_labels={
+                str(k): str(v)
+                for k, v in (_json_value(m.get("port_labels"), {}) or {}).items()
+            },
         )
     for l in rows.get("links") or []:
         a = EndRef(

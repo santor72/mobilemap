@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,7 +12,10 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
-    database_url: str = Field(alias="DATABASE_URL")
+    # Compose maps OPTICS_DUMP_DATABASE_URL → DATABASE_URL; bare uvicorn may see either.
+    database_url: str = Field(
+        validation_alias=AliasChoices("DATABASE_URL", "OPTICS_DUMP_DATABASE_URL")
+    )
     optics_dump_token: str = Field(alias="OPTICS_DUMP_TOKEN")
 
 

@@ -348,6 +348,70 @@ async def optical_fiber_trace(
     return traced
 
 
+def _optical_pool(settings: Settings):
+    if not settings.database_url:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "DATABASE_URL is not set"},
+        )
+    from app.db import get_pool
+
+    pool = get_pool()
+    if pool is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "DB_NOT_CONFIGURED", "error": "Database pool unavailable"},
+        )
+    return pool
+
+
+@router.get("/optical/devices")
+async def optical_devices(
+    _: Annotated[str, Depends(require_basic_auth)],
+    settings: Settings = Depends(get_settings),
+    map_id: Annotated[str | None, Query()] = None,
+    require_ip: Annotated[bool, Query()] = False,
+    require_coords: Annotated[bool, Query()] = False,
+) -> dict:
+    """Export optical scheme devices with parent-node coordinates (NetBox ETL etc.)."""
+    from app.optics.store import list_optical_devices
+
+    pool = _optical_pool(settings)
+    rows = await list_optical_devices(
+        pool,
+        map_id=map_id,
+        require_ip=require_ip,
+        require_coords=require_coords,
+    )
+    return {"rows": rows}
+
+
+@router.get("/maps/{map_id}/optical/devices")
+async def map_optical_devices(
+    map_id: str,
+    _: Annotated[str, Depends(require_basic_auth)],
+    settings: Settings = Depends(get_settings),
+    require_ip: Annotated[bool, Query()] = False,
+    require_coords: Annotated[bool, Query()] = False,
+) -> dict:
+    from app.optics.store import list_optical_devices
+
+    pool = _optical_pool(settings)
+    exists = await pool.fetchval("SELECT 1 FROM maps WHERE id = $1::uuid", map_id)
+    if not exists:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MAP_NOT_FOUND", "error": "Map not found"},
+        )
+    rows = await list_optical_devices(
+        pool,
+        map_id=map_id,
+        require_ip=require_ip,
+        require_coords=require_coords,
+    )
+    return {"rows": rows}
+
+
 @router.get("/assets/{asset_id}")
 async def asset_png(
     asset_id: str,
