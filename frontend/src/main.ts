@@ -11,8 +11,7 @@ import {
   type OpticalScheme,
 } from "./api/client";
 import { createMapProvider, type MapProvider, type Viewport } from "./map";
-import { fiberColor } from "./optics/palette";
-import { fiberArrivalLabel, fiberFromReach } from "./optics/reach";
+import { fiberArrivalLabel, fiberColor, fiberFromReach } from "@optical-scheme";
 import { renderOpticalScheme, setOpticalPickPanel } from "./optics/schemeView";
 import {
   loadLayerIds,
