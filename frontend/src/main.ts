@@ -6,6 +6,7 @@ import {
   pointsInteractiveAtZoom,
   type Api,
   type AppConfig,
+  type FeaturesResponse,
   type FiberTrace,
   type LayerRow,
   type OpticalScheme,
@@ -32,6 +33,7 @@ const loginError = document.querySelector<HTMLParagraphElement>("#login-error")!
 const mapSelectWrap = document.querySelector<HTMLDivElement>("#map-select-wrap")!;
 const mapSelect = document.querySelector<HTMLSelectElement>("#map-select")!;
 const layersList = document.querySelector<HTMLDivElement>("#layers-list")!;
+const equipmentLayerEl = document.querySelector<HTMLDivElement>("#equipment-layer")!;
 const lineTilesList = document.querySelector<HTMLDivElement>("#line-tiles-list")!;
 const statusEl = document.querySelector<HTMLDivElement>("#status")!;
 const cardEl = document.querySelector<HTMLElement>("#card")!;
@@ -47,6 +49,9 @@ let layers: LayerRow[] = [];
 let selectedLayerIds: Set<string> = new Set();
 let lineTilePrefs: StoredLineTiles = { network: true, poles: false };
 let lineTileVersion: string | null = null;
+let equipmentLayer = false;
+let suspendedFiber: { trace: FiberTrace; featureId: string } | null = null;
+let equipmentCache: { mapId: string; data: FeaturesResponse } | null = null;
 let fetchAbort: AbortController | null = null;
 let renderGeneration = 0;
 let auth: BasicAuth;
@@ -104,6 +109,27 @@ function closeOpticalScheme(): void {
   delete opticalEl.dataset.opticalViewport;
 }
 
+function suspendFiberOverlay(): void {
+  if (
+    fiberBannerFeatureId &&
+    opticalPick?.trace &&
+    !fiberBannerEl.classList.contains("hidden")
+  ) {
+    suspendedFiber = { trace: opticalPick.trace, featureId: fiberBannerFeatureId };
+  } else {
+    suspendedFiber = null;
+  }
+  mapProvider.setFiberPath(null);
+  fiberBannerEl.classList.add("hidden");
+}
+
+function resumeFiberOverlay(): void {
+  const saved = suspendedFiber;
+  suspendedFiber = null;
+  if (!saved) return;
+  showFiberBanner(saved.trace, saved.featureId, false);
+}
+
 function clearFiberPath(): void {
   fiberBannerEl.classList.add("hidden");
   fiberBannerEl.innerHTML = "";
@@ -111,9 +137,9 @@ function clearFiberPath(): void {
   mapProvider?.setFiberPath(null);
 }
 
-function showFiberBanner(trace: FiberTrace, featureId: string): void {
+function showFiberBanner(trace: FiberTrace, featureId: string, fit = true): void {
   fiberBannerFeatureId = featureId;
-  mapProvider.setFiberPath(trace.shapes);
+  mapProvider.setFiberPath(trace.shapes, fit);
   const hops = trace.hops.length;
   fiberBannerEl.innerHTML = `
     <span><b>Путь волокна</b> · ${hops} участок(ов)</span>
@@ -288,9 +314,14 @@ async function openOpticalScheme(featureId: string): Promise<void> {
 async function openCard(featureId: string): Promise<void> {
   try {
     const detail = await api.getFeature(featureId);
+    const devices = (detail.devices ?? []).filter((name) => name.trim());
+    const deviceList = devices.length
+      ? `<ul class="card-devices">${devices.map((name) => `<li>${escapeHtml(name)}</li>`).join("")}</ul>`
+      : "";
     cardEl.innerHTML = `
       <button type="button" class="close" aria-label="Закрыть">×</button>
       <h2>${escapeHtml(detail.title || detail.id)}</h2>
+      ${deviceList}
       <p>${escapeHtml(detail.layer_name || "")}${detail.number != null ? ` · №${detail.number}` : ""}</p>
       <p>${escapeHtml(detail.description || "Нет описания")}</p>
       ${detail.optical ? `<button type="button" class="optical-open">Схема коммутации</button>` : ""}
@@ -400,6 +431,40 @@ function renderLayers(): void {
     label.append(input, document.createTextNode(` ${layer.name}`));
     layersList.append(label);
   }
+  lockGisLayers(equipmentLayer);
+}
+
+function renderEquipmentToggle(): void {
+  equipmentLayerEl.innerHTML = "";
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = equipmentLayer;
+  input.addEventListener("change", () => {
+    equipmentLayer = input.checked;
+    lockGisLayers(equipmentLayer);
+    if (equipmentLayer) {
+      closeCard();
+      suspendFiberOverlay();
+    } else {
+      equipmentCache = null;
+    }
+    applyLineTilesToMap();
+    void refreshFeatures().then(() => {
+      if (!equipmentLayer) resumeFiberOverlay();
+    });
+  });
+  label.append(input, document.createTextNode(" Оборудование"));
+  equipmentLayerEl.append(label);
+}
+
+function lockGisLayers(locked: boolean): void {
+  for (const input of layersList.querySelectorAll<HTMLInputElement>("input")) {
+    input.disabled = locked;
+  }
+  for (const input of lineTilesList.querySelectorAll<HTMLInputElement>("input")) {
+    input.disabled = locked;
+  }
 }
 
 function isRasterLines(): boolean {
@@ -407,6 +472,10 @@ function isRasterLines(): boolean {
 }
 
 function applyLineTilesToMap(): void {
+  if (equipmentLayer) {
+    mapProvider.setLineTiles(null);
+    return;
+  }
   if (!isRasterLines() || !currentMapId || !lineTileVersion) {
     mapProvider.setLineTiles(null);
     return;
@@ -443,6 +512,7 @@ function renderLineTileControls(): void {
     label.append(input, document.createTextNode(` ${item.label}`));
     lineTilesList.append(label);
   }
+  lockGisLayers(equipmentLayer);
   if (!lineTileVersion) {
     const hint = document.createElement("p");
     hint.className = "line-tiles-hint";
@@ -517,6 +587,46 @@ async function refreshFeatures(): Promise<void> {
     selectedLayerIds.size === layers.length ? null : [...selectedLayerIds];
 
   setStatus("Загрузка…");
+  if (equipmentLayer) {
+    try {
+      let data =
+        equipmentCache?.mapId === currentMapId ? equipmentCache.data : null;
+      if (!data) {
+        data = await api.getActiveEquipment(currentMapId, controller.signal);
+        if (data.meta?.ready !== false) {
+          equipmentCache = { mapId: currentMapId, data };
+        }
+      }
+      if (controller.signal.aborted || generation !== renderGeneration) return;
+      await mapProvider.renderFeatures(data, {
+        interactivePoints: true,
+        onPointClick: (id) => void openCard(id),
+        generation,
+        authHeader: authHeader(auth),
+      });
+      if (generation !== renderGeneration) return;
+      if (data.meta?.ready === false) {
+        setStatus("Слой оборудования ещё не посчитан. Запустите синхронизацию.", true);
+        return;
+      }
+      const v1 = Number(data.meta?.v1_lines ?? 0);
+      const v2 = Number(data.meta?.v2_lines ?? 0);
+      setStatus(
+        v1 || v2
+          ? `V1 ${v1} кабелей · V2 ${v2} кабелей`
+          : "Нет кабелей между устройствами",
+      );
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
+      if (err instanceof ApiError && err.status === 401) {
+        clearAuth();
+        showLogin("Сессия истекла");
+        return;
+      }
+      setStatus(err instanceof Error ? err.message : "Ошибка загрузки", true);
+    }
+    return;
+  }
   try {
     const data = await api.getFeatures(
       currentMapId,
@@ -597,6 +707,7 @@ async function bootstrap(session: BasicAuth): Promise<void> {
   }
 
   showShell();
+  renderEquipmentToggle();
   await selectMap(initial);
 }
 

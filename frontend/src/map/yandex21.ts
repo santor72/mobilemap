@@ -1,6 +1,7 @@
 import type { AppConfig, FeatureStyle, FeaturesResponse, MapFeature } from "../api/client";
 import { resolveIconUrlAtSize } from "./icons";
 import { isBackboneLine, resolveLineStroke, sortLinesForDraw } from "./lineStyle";
+import { equipmentLabelText } from "./equipmentLabel";
 import { pointPixelSize, type PixelSize } from "./pointSize";
 import type { LineTilesConfig, MapProvider, Viewport } from "./types";
 
@@ -70,15 +71,84 @@ type PointRenderState = {
   interactive: boolean;
   iconId: string | null;
   iconColor: string;
+  label: string;
 };
 
-function featureToOmObject(feature: MapFeature, interactive: boolean) {
+let equipmentLabelLayout: any = null;
+
+function getEquipmentLabelLayout(): any {
+  if (!equipmentLabelLayout && window.ymaps?.templateLayoutFactory) {
+    equipmentLabelLayout = window.ymaps.templateLayoutFactory.createClass(
+      '<div class="mm-eq-pin">' +
+        '<div class="mm-eq-pin__dot" style="width:$[properties.mmSize]px;height:$[properties.mmSize]px;background:$[properties.mmDot];"></div>' +
+        '<div class="mm-eq-pin__label">$[properties.mmLabel]</div>' +
+        "</div>",
+    );
+  }
+  return equipmentLabelLayout;
+}
+
+let equipmentHintLayout: any = null;
+
+function getEquipmentHintLayout(): any {
+  if (!equipmentHintLayout && window.ymaps?.templateLayoutFactory) {
+    equipmentHintLayout = window.ymaps.templateLayoutFactory.createClass(
+      '<div class="mm-eq-hint">$[properties.hintContent]</div>',
+    );
+  }
+  return equipmentHintLayout;
+}
+
+function equipmentIconOptions(
+  size: number,
+  label: string,
+  color: string,
+  caption = "",
+): Record<string, unknown> {
+  const layout = label ? getEquipmentLabelLayout() : null;
+  const hint = Boolean(caption) && !label;
+  const hintLayout = hint ? getEquipmentHintLayout() : null;
+  const icon = !layout
+    ? {
+        iconLayout: "default#image",
+        iconImageHref: circleIconHref(color, size),
+        iconImageSize: [size, size],
+        iconImageOffset: [-size / 2, -size / 2],
+      }
+    : {
+        iconLayout: layout,
+        iconOffset: [-size / 2, -size / 2],
+        iconShape: {
+          type: "Rectangle",
+          coordinates: [
+            [-size / 2, -size / 2],
+            [size / 2 + 148, size / 2],
+          ],
+        },
+      };
+  return {
+    ...icon,
+    hasHint: hint,
+    openHintOnHover: hint,
+    ...(hintLayout ? { hintLayout } : {}),
+  };
+}
+
+function featureToOmObject(
+  feature: MapFeature,
+  interactive: boolean,
+  zoom: number,
+  labelMinZoom: number,
+) {
   const style = feature.properties.style ?? {};
   if (feature.geometry.type === "Point") {
     const coords = toYandexCoords(feature.geometry.coordinates as number[]);
+    const caption = feature.properties.showLabel ? feature.properties.title || "" : "";
+    const label = equipmentLabelText(caption, zoom, labelMinZoom);
     const options: Record<string, unknown> = {
       hasBalloon: false,
-      hasHint: false,
+      hasHint: Boolean(caption) && !label,
+      openHintOnHover: Boolean(caption) && !label,
       openBalloonOnClick: false,
       cursor: interactive ? "pointer" : "default",
       interactiveZIndex: interactive,
@@ -89,8 +159,13 @@ function featureToOmObject(feature: MapFeature, interactive: boolean) {
       id: feature.id,
       geometry: { type: "Point", coordinates: coords },
       properties: {
-        featureId: feature.id,
+        featureId: feature.properties.clickId || feature.id,
         title: feature.properties.title ?? "",
+        hintContent: label ? "" : caption,
+        mmCaption: caption,
+        mmLabel: label,
+        mmDot: style.iconColor ?? "#e85d04",
+        mmSize: 16,
         mmStyle: {
           iconScale: style.iconScale,
           iconColor: style.iconColor,
@@ -256,6 +331,27 @@ export function createYandex21Provider(): MapProvider {
               style,
               hasIcon ? { width: 1, height: 1 } : null,
             );
+            const caption = String(obj?.properties?.mmCaption || "");
+            if (caption) {
+              const color = String(
+                (style.iconColor as string | undefined) || obj?.properties?.mmDot || "#7b2cbf",
+              );
+              const label = equipmentLabelText(caption, zoom, cfg.equipment_label_min_zoom);
+              const id = String(obj.id);
+              const prevProps = pointsOm.objects.getById(id)?.properties ?? {};
+              pointsOm.objects.setObjectProperties(id, {
+                ...prevProps,
+                hintContent: label ? "" : caption,
+                mmSize: size.width,
+                mmLabel: label,
+                mmDot: color,
+              });
+              pointsOm.objects.setObjectOptions(
+                id,
+                equipmentIconOptions(size.width, label, color, caption),
+              );
+              return;
+            }
             const href = pointsOm.objects.getById(obj.id)?.options?.iconImageHref;
             pointsOm.objects.setObjectOptions(String(obj.id), {
               iconLayout: "default#image",
@@ -301,7 +397,7 @@ export function createYandex21Provider(): MapProvider {
       }
     },
 
-    setFiberPath(features) {
+    setFiberPath(features, fit = true) {
       if (!fiberOm || !map) return;
       fiberOm.removeAll();
       if (!features?.length) return;
@@ -342,7 +438,7 @@ export function createYandex21Provider(): MapProvider {
         }
       }
       if (objects.length) fiberOm.add(objects);
-      if (bounds.length >= 2) {
+      if (fit && bounds.length >= 2) {
         try {
           map.setBounds(window.ymaps.util.bounds.fromPoints(bounds), {
             checkZoomRange: true,
@@ -382,11 +478,12 @@ export function createYandex21Provider(): MapProvider {
       const prepared: any[] = [];
       const lineFeatures: MapFeature[] = [];
       for (const f of data.features) {
-        if (f.geometry.type === "Point") prepared.push(featureToOmObject(f, interactive));
-        else if (!rasterLines) lineFeatures.push(f);
+        if (f.geometry.type === "Point") {
+          prepared.push(featureToOmObject(f, interactive, zoom, cfg.equipment_label_min_zoom));
+        } else if (!rasterLines) lineFeatures.push(f);
       }
       const lines = sortLinesForDraw(lineFeatures).map((f) =>
-        featureToOmObject(f, interactive),
+        featureToOmObject(f, interactive, zoom, cfg.equipment_label_min_zoom),
       );
 
       const newById = new Map<string, any>();
@@ -404,6 +501,7 @@ export function createYandex21Provider(): MapProvider {
           interactive,
           iconId: style.iconId ? String(style.iconId) : null,
           iconColor: style.iconColor ?? "#3388ff",
+          label: String(p.properties.mmLabel || ""),
         } satisfies PointRenderState;
         newById.set(String(p.id), p);
       }
@@ -427,7 +525,8 @@ export function createYandex21Provider(): MapProvider {
         const interactiveChanged = prev.interactive !== desired.interactive;
         const styleChanged =
           prev.iconId !== desired.iconId || prev.iconColor !== desired.iconColor;
-        if (sizeChanged || interactiveChanged || styleChanged) toPatch.push(p);
+        const labelChanged = prev.label !== desired.label;
+        if (sizeChanged || interactiveChanged || styleChanged || labelChanged) toPatch.push(p);
         else {
           delete p._style;
           delete p._desired;
@@ -464,7 +563,24 @@ export function createYandex21Provider(): MapProvider {
       );
       if (generation !== activeGeneration) return;
 
+      const finishEquipment = (p: any) => {
+        const sizePx = Number(p.properties.mmSize) || sizeFallback(cfg);
+        Object.assign(
+          p.options,
+          equipmentIconOptions(
+            sizePx,
+            String(p.properties.mmLabel || ""),
+            String(p.properties.mmDot || "#7b2cbf"),
+            String(p.properties.mmCaption || ""),
+          ),
+        );
+        delete p._style;
+      };
       const finishAdd = (p: any) => {
+        if (p.properties.mmCaption) {
+          finishEquipment(p);
+          return;
+        }
         const style = (p._style ?? {}) as FeatureStyle;
         const sizePx = Number(p.properties.mmSize) || sizeFallback(cfg);
         const size: PixelSize = { width: sizePx, height: sizePx };
@@ -475,6 +591,10 @@ export function createYandex21Provider(): MapProvider {
         delete p._style;
       };
       const finishPatch = (p: any) => {
+        if (p.properties.mmCaption) {
+          finishEquipment(p);
+          return;
+        }
         const style = (p._style ?? {}) as FeatureStyle;
         const sizePx = Number(p.properties.mmSize) || sizeFallback(cfg);
         const size: PixelSize = { width: sizePx, height: sizePx };
@@ -502,17 +622,33 @@ export function createYandex21Provider(): MapProvider {
         const id = String(p.id);
         const desired = p._desired as PointRenderState;
         const w = desired.size;
-        pointsOm.objects.setObjectOptions(id, {
-          cursor: desired.interactive ? "pointer" : "default",
-          interactiveZIndex: desired.interactive,
-          iconLayout: "default#image",
-          iconImageHref: p.options.iconImageHref,
-          iconImageSize: [w, w],
-          iconImageOffset: [-w / 2, -w / 2],
-        });
+        const caption = String(p.properties.mmCaption || "");
+        pointsOm.objects.setObjectOptions(
+          id,
+          caption
+            ? {
+                cursor: desired.interactive ? "pointer" : "default",
+                interactiveZIndex: desired.interactive,
+                ...equipmentIconOptions(w, desired.label, desired.iconColor, caption),
+              }
+            : {
+                cursor: desired.interactive ? "pointer" : "default",
+                interactiveZIndex: desired.interactive,
+                iconLayout: "default#image",
+                iconImageHref: p.options.iconImageHref,
+                iconImageSize: [w, w],
+                iconImageOffset: [-w / 2, -w / 2],
+              },
+        );
+        const prevProps = pointsOm.objects.getById(id)?.properties ?? {};
         pointsOm.objects.setObjectProperties(id, {
+          ...prevProps,
           mmSize: w,
           mmHasIcon: Boolean(desired.iconId),
+          hintContent: desired.label ? "" : caption,
+          mmCaption: caption,
+          mmLabel: desired.label,
+          mmDot: desired.iconColor,
           mmStyle: {
             iconScale: (p.properties.mmStyle as FeatureStyle | undefined)?.iconScale,
             iconColor: desired.iconColor,
@@ -532,12 +668,18 @@ export function createYandex21Provider(): MapProvider {
           const id = String(p.id);
           const desired = p._desired as PointRenderState;
           const w = desired.size;
-          pointsOm.objects.setObjectOptions(id, {
-            iconLayout: "default#image",
-            iconImageHref: p.options.iconImageHref,
-            iconImageSize: [w, w],
-            iconImageOffset: [-w / 2, -w / 2],
-          });
+          const caption = String(p.properties.mmCaption || "");
+          pointsOm.objects.setObjectOptions(
+            id,
+            caption
+              ? equipmentIconOptions(w, desired.label, desired.iconColor, caption)
+              : {
+                  iconLayout: "default#image",
+                  iconImageHref: p.options.iconImageHref,
+                  iconImageSize: [w, w],
+                  iconImageOffset: [-w / 2, -w / 2],
+                },
+          );
           renderedPoints.set(id, desired);
           delete p._desired;
         }

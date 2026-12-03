@@ -60,6 +60,7 @@ async def public_config(
         "map_provider": settings.map_provider,
         "yandex_maps_api_key": settings.yandex_maps_api_key,
         "point_detail_zoom": settings.gis_point_detail_zoom,
+        "equipment_label_min_zoom": settings.equipment_label_min_zoom,
         "point_detail_zoom_second": (
             settings.gis_point_detail_zoom_second
             if settings.point_second_lod_active
@@ -280,11 +281,12 @@ async def feature_detail(
     detail["optical"] = False
     if settings.database_url:
         from app.db import get_pool
-        from app.optics.store import has_optical_node
+        from app.optics.store import active_device_names, has_optical_node
 
         pool = get_pool()
         if pool is not None:
             detail["optical"] = await has_optical_node(pool, feature_id)
+            detail["devices"] = await active_device_names(pool, feature_id)
     return detail
 
 
@@ -384,6 +386,25 @@ async def optical_devices(
         require_coords=require_coords,
     )
     return {"rows": rows}
+
+
+@router.get("/maps/{map_id}/optical/active")
+async def map_optical_active(
+    map_id: str,
+    _: Annotated[str, Depends(require_basic_auth)],
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Devices and cables that connect them. Patches are traversed, not drawn."""
+    from app.optics.store import active_equipment_collection
+
+    pool = _optical_pool(settings)
+    exists = await pool.fetchval("SELECT 1 FROM maps WHERE id = $1::uuid", map_id)
+    if not exists:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MAP_NOT_FOUND", "error": "Map not found"},
+        )
+    return await active_equipment_collection(pool, map_id)
 
 
 @router.get("/maps/{map_id}/optical/devices")

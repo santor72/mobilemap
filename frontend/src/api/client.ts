@@ -5,6 +5,8 @@ export type AppConfig = {
   map_provider: string;
   yandex_maps_api_key: string;
   point_detail_zoom: number;
+  /** EQUIPMENT_LABEL_MIN_ZOOM. Node titles from this zoom; hover below it. */
+  equipment_label_min_zoom: number;
   /** Mid LOD zoom: SECOND icons appear from here; must be < point_detail_zoom. */
   point_detail_zoom_second?: number | null;
   point_icon_size: number;
@@ -117,6 +119,10 @@ export type MapFeature = {
     title?: string;
     style?: FeatureStyle;
     classes?: string[];
+    /** Map object click opens this feature (node) instead of `id`. */
+    clickId?: string;
+    /** Draw `title` beside the point. Equipment layer only. */
+    showLabel?: boolean;
   };
 };
 
@@ -138,6 +144,8 @@ export type FeatureDetail = {
   geometry?: unknown;
   style?: FeatureStyle;
   optical?: boolean;
+  /** Active equipment on this node. Present on the feature card. */
+  devices?: string[];
 };
 
 export type { OpticalScheme, FiberTrace } from "@optical-scheme";
@@ -224,6 +232,8 @@ export function createApi(auth: BasicAuth) {
         {},
         signal,
       ),
+    getActiveEquipment: (mapId: string, signal?: AbortSignal) =>
+      request<FeaturesResponse>(auth, `/api/maps/${mapId}/optical/active`, {}, signal),
     getTilesMeta: (mapId: string, signal?: AbortSignal) =>
       request<TilesMeta>(auth, `/api/maps/${mapId}/tiles/meta`, {}, signal),
     assetUrl: (assetId: string) => `/api/assets/${assetId}`,

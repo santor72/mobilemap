@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     gis_timeout_seconds: float = Field(default=20.0, alias="GIS_TIMEOUT_SECONDS")
 
     gis_point_detail_zoom: int = Field(default=15, alias="GIS_POINT_DETAIL_ZOOM")
+    # Equipment layer: node titles are drawn from this zoom up. Below it, hover only.
+    equipment_label_min_zoom: int = Field(
+        default=13, ge=0, le=23, alias="EQUIPMENT_LABEL_MIN_ZOOM"
+    )
     # Optional mid LOD: when set with GIS_POINT_OVERVIEW_ICONS_SECOND (must be < DETAIL),
     # zoom >= SECOND → first ∪ second; zoom >= DETAIL → all points.
     # First list (OVERVIEW_ICONS) stays visible at every zoom (subset of later rungs).

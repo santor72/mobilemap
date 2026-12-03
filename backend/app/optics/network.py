@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -385,7 +385,15 @@ def _across(
         if o.kind == "device":
             d = g.devices.get(o.ref or "")
             if d:
-                return {"end": {"node": at, "kind": "device", "label": _device_port_name(d, o.port), "port": o.port}}
+                return {
+                    "end": {
+                        "node": at,
+                        "kind": "device",
+                        "device": d.id,
+                        "label": _device_port_name(d, o.port),
+                        "port": o.port,
+                    }
+                }
             return {"end": {"node": at, "kind": "other", "sourceKind": o.source_kind}}
         if o.kind == "mux":
             m = g.muxes.get(o.ref or "")
@@ -592,6 +600,363 @@ def trace_fiber(
         "lambda": way["lambda"],
         "muxes": [*list(reversed(back["muxes"])), *way["muxes"]],
     }
+
+
+def active_device_links(g: OpticalGraph) -> list[dict[str, Any]]:
+    """Device-port to device-port lightpaths.
+
+    Each patch on a device port is followed through crosses, splitters and muxes
+    until a fiber. The fiber walk then continues to the far end. A patch that
+    never reaches a fiber does not produce a link. Each fiber is consumed once,
+    so the opposite port does not emit a second copy.
+    """
+    seen_fibers: set[str] = set()
+    edges: list[dict[str, Any]] = []
+    for links in g.links_at.values():
+        for link in links:
+            for end, other in ((link.a, link.b), (link.b, link.a)):
+                if end.kind != "device" or not end.ref:
+                    continue
+                device = g.devices.get(end.ref)
+                if not device:
+                    continue
+                way: dict[str, Any] = {"lambda": None, "muxes": []}
+                nxt = _across(g, device.node, other, link.id, [], way)
+                fiber = nxt.get("fiber")
+                if not isinstance(fiber, EndRef):
+                    continue
+                fid = fiber.ref
+                if not fid or fid in seen_fibers or fid not in g.fibers or fiber.side not in (1, 2):
+                    continue
+                walked = _walk(g, fid, fiber.side, set(), 2000, way)
+                for hop in walked["hops"]:
+                    seen_fibers.add(hop["fiberId"])
+                far = walked["end"]
+                if far.get("kind") != "device" or not far.get("device"):
+                    continue
+                edges.append(
+                    {
+                        "a": {"device": device.id, "port": end.port, "node": device.node},
+                        "b": {
+                            "device": far["device"],
+                            "port": far.get("port") or 0,
+                            "node": far.get("node") or "",
+                        },
+                        "hops": walked["hops"],
+                    }
+                )
+    return edges
+
+
+def active_projection(edges: list[dict[str, Any]]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Devices and cables to persist at sync. Geometry is joined later, at read."""
+    devices: list[dict[str, str]] = []
+    seen_devices: set[str] = set()
+    cables: list[dict[str, str]] = []
+    seen_cables: set[str] = set()
+    for edge in edges:
+        for side in ("a", "b"):
+            device_id = str(edge[side]["device"] or "")
+            node_id = str(edge[side].get("node") or "")
+            if not device_id or not node_id or device_id in seen_devices:
+                continue
+            seen_devices.add(device_id)
+            devices.append({"device_id": device_id, "node_id": node_id})
+        for hop in edge["hops"]:
+            cable_id = str(hop.get("cableId") or "")
+            if not cable_id or cable_id in seen_cables:
+                continue
+            seen_cables.add(cable_id)
+            cables.append(
+                {
+                    "cable_id": cable_id,
+                    "node_from": str(hop.get("from") or ""),
+                    "node_to": str(hop.get("to") or ""),
+                }
+            )
+    return devices, cables
+
+
+def cables_between_equipment(cables: Any, terminals: set[str]) -> set[str]:
+    """Cable ids on a route between two equipment nodes.
+
+    Passive leaves are removed, so a spur that never reaches a second device
+    is dropped. A cable is kept only inside a component that touches at least
+    two equipment nodes. Ends come from node_a/node_b, not from line geometry.
+    """
+    ends: dict[str, tuple[str, str]] = {}
+    incident: dict[str, set[str]] = defaultdict(set)
+    for cable in cables:
+        node_a = getattr(cable, "node_a", None)
+        node_b = getattr(cable, "node_b", None)
+        cable_id = getattr(cable, "id", None)
+        if not node_a or not node_b or node_a == node_b or not cable_id:
+            continue
+        ends[cable_id] = (node_a, node_b)
+        incident[node_a].add(cable_id)
+        incident[node_b].add(cable_id)
+
+    alive = set(ends)
+    degree = {node: len(ids) for node, ids in incident.items()}
+    queue = deque(
+        node for node, deg in degree.items() if deg <= 1 and node not in terminals
+    )
+    while queue:
+        node = queue.popleft()
+        if node in terminals:
+            continue
+        live = [cable_id for cable_id in incident[node] if cable_id in alive]
+        if len(live) > 1:
+            continue
+        for cable_id in live:
+            alive.remove(cable_id)
+            node_a, node_b = ends[cable_id]
+            other = node_b if node_a == node else node_a
+            degree[node] -= 1
+            degree[other] -= 1
+            if other not in terminals and degree[other] <= 1:
+                queue.append(other)
+
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        root = node
+        while parent[root] != root:
+            root = parent[root]
+        while parent[node] != root:
+            nxt = parent[node]
+            parent[node] = root
+            node = nxt
+        return root
+
+    def union(left: str, right: str) -> None:
+        root_left, root_right = find(left), find(right)
+        if root_left != root_right:
+            parent[root_right] = root_left
+
+    for cable_id in alive:
+        node_a, node_b = ends[cable_id]
+        union(node_a, node_b)
+
+    counted: set[tuple[str, str]] = set()
+    terminal_count: dict[str, int] = defaultdict(int)
+    for node in terminals:
+        if not any(node in ends[cable_id] for cable_id in alive):
+            continue
+        root = find(node)
+        key = (root, node)
+        if key in counted:
+            continue
+        counted.add(key)
+        terminal_count[root] += 1
+
+    return {
+        cable_id
+        for cable_id in alive
+        if terminal_count[find(ends[cable_id][0])] >= 2
+    }
+
+
+def active_cable_projection(
+    g: OpticalGraph,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Devices and cables joined by cable ends, ignoring fiber commutation."""
+    terminals = {device.node for device in g.devices.values() if device.node}
+    kept = cables_between_equipment(g.cables.values(), terminals)
+    cables: list[dict[str, str]] = []
+    nodes: set[str] = set()
+    for cable in g.cables.values():
+        if cable.id not in kept:
+            continue
+        cables.append(
+            {
+                "cable_id": cable.id,
+                "node_from": cable.node_a or "",
+                "node_to": cable.node_b or "",
+            }
+        )
+        if cable.node_a:
+            nodes.add(cable.node_a)
+        if cable.node_b:
+            nodes.add(cable.node_b)
+    devices: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for device in g.devices.values():
+        if device.node not in nodes or device.id in seen:
+            continue
+        seen.add(device.id)
+        devices.append({"device_id": device.id, "node_id": device.node})
+    return devices, cables
+
+
+def without_v1(
+    v2_devices: list[dict[str, str]],
+    v2_cables: list[dict[str, str]],
+    v1_devices: list[dict[str, str]],
+    v1_cables: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Drop V2 rows already represented in the fiber graph."""
+    device_ids = {row["device_id"] for row in v1_devices}
+    cable_ids = {row["cable_id"] for row in v1_cables}
+    return (
+        [row for row in v2_devices if row["device_id"] not in device_ids],
+        [row for row in v2_cables if row["cable_id"] not in cable_ids],
+    )
+
+
+def edges_from_projection(
+    devices: list[dict[str, str]], cables: list[dict[str, str]]
+) -> list[dict[str, Any]]:
+    """Rebuild the display input from stored rows, without walking the graph."""
+    edges: list[dict[str, Any]] = []
+    for device in devices:
+        ref = {"device": device["device_id"], "port": 0, "node": device["node_id"]}
+        edges.append({"a": ref, "b": ref, "hops": []})
+    if cables:
+        edges.append(
+            {
+                "a": {"device": "", "port": 0, "node": ""},
+                "b": {"device": "", "port": 0, "node": ""},
+                "hops": [
+                    {
+                        "cableId": cable["cable_id"],
+                        "from": cable.get("node_from") or "",
+                        "to": cable.get("node_to") or "",
+                    }
+                    for cable in cables
+                ],
+            }
+        )
+    return edges
+
+
+def _line_parts(geometry: dict[str, Any] | None) -> list[list[list[float]]]:
+    if not geometry:
+        return []
+    kind = geometry.get("type")
+    coords = geometry.get("coordinates")
+    if kind == "LineString" and isinstance(coords, list):
+        return [coords]
+    if kind == "MultiLineString" and isinstance(coords, list):
+        return [part for part in coords if isinstance(part, list)]
+    return []
+
+
+def assemble_active_features(
+    edges: list[dict[str, Any]],
+    devices: dict[str, Device],
+    node_xy: dict[str, tuple[float, float]],
+    node_title: dict[str, str],
+    cable_geometry: dict[str, dict[str, Any]],
+    color: str = "#e85d04",
+) -> dict[str, Any]:
+    """Map features: one point per node, one line per cable on those paths."""
+    used_devices: list[Device] = []
+    seen_dev: set[str] = set()
+    cable_ids: list[str] = []
+    seen_cables: set[str] = set()
+    hop_ends: dict[str, tuple[str, str]] = {}
+    for edge in edges:
+        for side in ("a", "b"):
+            did = edge[side]["device"]
+            if did in seen_dev or did not in devices:
+                continue
+            seen_dev.add(did)
+            used_devices.append(devices[did])
+        for hop in edge["hops"]:
+            cid = hop["cableId"]
+            if cid in seen_cables:
+                continue
+            seen_cables.add(cid)
+            cable_ids.append(cid)
+            hop_ends[cid] = (hop.get("from") or "", hop.get("to") or "")
+
+    by_node: dict[str, list[Device]] = defaultdict(list)
+    for device in used_devices:
+        if device.node in node_xy:
+            by_node[device.node].append(device)
+
+    features: list[dict[str, Any]] = []
+    point_style = {"markerShape": "circle", "iconColor": color, "iconScale": 1.15}
+    for node, group in by_node.items():
+        lon, lat = node_xy[node]
+        place = " ".join((node_title.get(node) or "").split())
+        caption = place or _node_caption(group)
+        features.append(
+            {
+                "type": "Feature",
+                "id": f"node:{node}",
+                "geometry": {"type": "Point", "coordinates": [lon, lat]},
+                "properties": {
+                    "id": node,
+                    "layer_id": "",
+                    "kind": "Point",
+                    "title": caption,
+                    "clickId": node,
+                    "showLabel": True,
+                    "style": point_style,
+                },
+            }
+        )
+
+    line_style = {"lineColor": color, "lineWidth": 3, "lineOpacity": 0.9}
+    for cid in cable_ids:
+        parts = _line_parts(cable_geometry.get(cid))
+        if not parts:
+            a_id, b_id = hop_ends.get(cid, ("", ""))
+            if a_id in node_xy and b_id in node_xy and a_id != b_id:
+                ax, ay = node_xy[a_id]
+                bx, by = node_xy[b_id]
+                parts = [[[ax, ay], [bx, by]]]
+        for index, part in enumerate(parts):
+            if len(part) < 2:
+                continue
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": f"cab:{cid}:{index}",
+                    "geometry": {"type": "LineString", "coordinates": part},
+                    "properties": {
+                        "id": cid,
+                        "layer_id": "",
+                        "kind": "LineString",
+                        "title": "",
+                        "style": line_style,
+                    },
+                }
+            )
+    points = sum(1 for f in features if f["geometry"]["type"] == "Point")
+    return {
+        "type": "FeatureCollection",
+        "features": features,
+        "truncated": False,
+        "thinned": False,
+        "meta": {"point_count": points, "line_count": len(features) - points},
+    }
+
+
+def _device_caption(device: Device) -> str:
+    raw = device.name or device.model or device.kind or "Устройство"
+    return " ".join(str(raw).split())
+
+
+def _node_caption(group: list[Device]) -> str:
+    """Fallback pin text when the node has no title."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for device in group:
+        name = _device_caption(device)
+        key = name.casefold()
+        if not name or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    if not names:
+        return "Устройство"
+    if len(names) <= 2:
+        return ", ".join(names)
+    return f"{names[0]}, {names[1]} +{len(names) - 2}"
 
 
 def _note_away(g: OpticalGraph, fiber_id: str, side: int) -> dict[str, str]:

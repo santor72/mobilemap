@@ -137,6 +137,7 @@ body,
   min-width: 12rem;
 }
 
+.equipment-layer,
 .line-tiles-list {
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
   margin-bottom: 0.35rem;
@@ -194,6 +195,16 @@ body,
   font-size: 1rem;
 }
 
+.card-devices {
+  margin: 0.15rem 0 0.45rem;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+
+.card-devices li {
+  margin: 0.12rem 0;
+}
+
 .card p {
   margin: 0.25rem 0;
   font-size: 0.85rem;
@@ -232,6 +243,86 @@ body,
 .mm-marker img {
   display: block;
   pointer-events: none;
+}
+
+.mm-marker--labeled {
+  overflow: visible;
+}
+
+.mm-marker__label,
+.mm-eq-pin__label,
+.mm-eq-hint,
+.mm-marker[data-hover]:hover::after {
+  background: none;
+  color: #111;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  padding: 0;
+  border-radius: 0;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: none;
+  text-shadow:
+    0 0 2px #fff,
+    0 0 2px #fff,
+    1px 0 0 #fff,
+    -1px 0 0 #fff,
+    0 1px 0 #fff,
+    0 -1px 0 #fff;
+}
+
+.mm-eq-hint {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: max-content;
+  pointer-events: none;
+}
+
+.mm-marker[data-hover]:hover::after {
+  content: attr(data-hover);
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: max-content;
+  pointer-events: none;
+}
+
+.mm-marker__label {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+
+.mm-eq-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  height: max-content;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.mm-eq-pin__dot {
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-sizing: border-box;
+}
+
+.mm-eq-pin__label {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 140px;
 }
 
 .card .optical-open {

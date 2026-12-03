@@ -10,6 +10,7 @@ from app.data.gis_reader import GisError, GisReader
 from app.data.processing import extract_style
 from app.db import get_pool
 from app.sync.icons import IconSyncPipeline
+from app.optics.store import rebuild_active_projection
 from app.sync.optics_apply import apply_optical_dump
 from app.sync.optics_source import OpticsSourceClient
 
@@ -290,12 +291,48 @@ class MapSyncService:
             map_id,
         )
         if fingerprint and prev == fingerprint:
-            return {"skipped": True, "reason": "unchanged", "fingerprint": fingerprint}
+            state = await pool.fetchrow(
+                """
+                SELECT active_built_at, stats
+                FROM optical_sync_state
+                WHERE map_id = $1::uuid
+                """,
+                map_id,
+            )
+            stats = state["stats"] if state else None
+            if isinstance(stats, str):
+                try:
+                    stats = json.loads(stats)
+                except json.JSONDecodeError:
+                    stats = None
+            has_v2 = isinstance(stats, dict) and "active_v2_cables" in stats
+            if state and state["active_built_at"] is not None and has_v2:
+                return {"skipped": True, "reason": "unchanged", "fingerprint": fingerprint}
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    active = await rebuild_active_projection(conn, map_id)
+            return {
+                "skipped": True,
+                "reason": "unchanged",
+                "fingerprint": fingerprint,
+                "active_devices": active["devices"],
+                "active_cables": active["cables"],
+                "active_v2_devices": active["v2_devices"],
+                "active_v2_cables": active["v2_cables"],
+            }
         dump = await source.dump(map_id)
         async with pool.acquire() as conn:
             async with conn.transaction():
                 applied = await apply_optical_dump(conn, map_id, dump)
-        return {"skipped": False, **applied}
+                active = await rebuild_active_projection(conn, map_id)
+        return {
+            "skipped": False,
+            **applied,
+            "active_devices": active["devices"],
+            "active_cables": active["cables"],
+            "active_v2_devices": active["v2_devices"],
+            "active_v2_cables": active["v2_cables"],
+        }
 
     async def _finish(
         self,

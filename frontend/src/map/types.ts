@@ -27,6 +27,7 @@ export type MapProvider = {
       geometry: { type: string; coordinates: number[] | number[][] };
       properties?: Record<string, unknown>;
     }> | null,
+    fit?: boolean,
   ): void;
   renderFeatures(
     data: FeaturesResponse,

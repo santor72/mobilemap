@@ -1,6 +1,7 @@
 import type { AppConfig, FeaturesResponse, MapFeature } from "../api/client";
 import { resolveIcon, type IconAsset } from "./icons";
 import { isBackboneLine, resolveLineStroke, sortLinesForDraw } from "./lineStyle";
+import { equipmentLabelText } from "./equipmentLabel";
 import { pointPixelSize, type PixelSize } from "./pointSize";
 import type { MapProvider, Viewport } from "./types";
 
@@ -50,11 +51,14 @@ function createMarkerElement(
   iconUrl: string | null,
   size: PixelSize,
   interactive: boolean,
+  zoom: number,
+  labelMinZoom: number,
 ): HTMLElement {
   const style = feature.properties.style ?? {};
   const el = document.createElement("div");
   el.className = "mm-marker" + (interactive ? " mm-marker--interactive" : "");
   el.dataset.featureId = String(feature.id);
+  el.dataset.clickId = feature.properties.clickId || String(feature.id);
   el.style.width = `${size.width}px`;
   el.style.height = `${size.height}px`;
 
@@ -70,7 +74,33 @@ function createMarkerElement(
     el.classList.add("mm-marker--circle");
     el.style.background = style.iconColor ?? "#3388ff";
   }
+  syncPointLabel(el, feature, zoom, labelMinZoom);
   return el;
+}
+
+function syncPointLabel(
+  el: HTMLElement,
+  feature: MapFeature,
+  zoom: number,
+  labelMinZoom: number,
+): void {
+  const caption = feature.properties.showLabel ? feature.properties.title || "" : "";
+  const text = equipmentLabelText(caption, zoom, labelMinZoom);
+  const existing = el.querySelector<HTMLElement>(".mm-marker__label");
+  if (!text) {
+    existing?.remove();
+    el.classList.remove("mm-marker--labeled");
+    const hover = caption.replace(/\s+/g, " ").trim();
+    if (hover) el.dataset.hover = hover;
+    else delete el.dataset.hover;
+    return;
+  }
+  delete el.dataset.hover;
+  el.classList.add("mm-marker--labeled");
+  const label = existing ?? document.createElement("span");
+  label.className = "mm-marker__label";
+  label.textContent = text;
+  if (!existing) el.append(label);
 }
 
 function patchMarkerElement(
@@ -79,9 +109,12 @@ function patchMarkerElement(
   iconUrl: string | null,
   size: PixelSize,
   interactive: boolean,
+  zoom: number,
+  labelMinZoom: number,
 ): void {
   const style = feature.properties.style ?? {};
   el.className = "mm-marker" + (interactive ? " mm-marker--interactive" : "");
+  el.dataset.clickId = feature.properties.clickId || String(feature.id);
   el.style.width = `${size.width}px`;
   el.style.height = `${size.height}px`;
   let img = el.querySelector("img");
@@ -102,6 +135,7 @@ function patchMarkerElement(
     el.classList.add("mm-marker--circle");
     el.style.background = style.iconColor ?? "#3388ff";
   }
+  syncPointLabel(el, feature, zoom, labelMinZoom);
 }
 
 type PointEntry = {
@@ -112,6 +146,7 @@ type PointEntry = {
   iconId: string | null;
   iconColor: string;
   iconUrl: string | null;
+  label: string;
 };
 
 export function createYandex3Provider(): MapProvider {
@@ -235,7 +270,7 @@ export function createYandex3Provider(): MapProvider {
       /* raster line tiles: yandex21 only in MVP */
     },
 
-    setFiberPath(features) {
+    setFiberPath(features, fit = true) {
       if (!ymaps3 || !map) return;
       const { YMapCollection, YMapFeature, YMapMarker } = ymaps3;
       clearCollection(fiberCollection);
@@ -273,7 +308,7 @@ export function createYandex3Provider(): MapProvider {
           );
         }
       }
-      if (boundsPts.length >= 2) {
+      if (fit && boundsPts.length >= 2) {
         let minLon = boundsPts[0][0];
         let minLat = boundsPts[0][1];
         let maxLon = boundsPts[0][0];
@@ -319,6 +354,7 @@ export function createYandex3Provider(): MapProvider {
         size: PixelSize;
         iconId: string | null;
         iconColor: string;
+        label: string;
       };
       const newById = new Map<string, Desired>();
       for (const feature of points) {
@@ -335,6 +371,11 @@ export function createYandex3Provider(): MapProvider {
           size,
           iconId,
           iconColor: style.iconColor ?? "#3388ff",
+          label: equipmentLabelText(
+            feature.properties.showLabel ? feature.properties.title : "",
+            zoom,
+            cfg.equipment_label_min_zoom,
+          ),
         });
       }
 
@@ -354,7 +395,8 @@ export function createYandex3Provider(): MapProvider {
           prev.size !== desired.size.width ||
           prev.interactive !== interactive ||
           prev.iconId !== desired.iconId ||
-          prev.iconColor !== desired.iconColor
+          prev.iconColor !== desired.iconColor ||
+          prev.label !== desired.label
         ) {
           toPatch.push(desired);
         }
@@ -409,12 +451,15 @@ export function createYandex3Provider(): MapProvider {
           iconUrl,
           desired.size,
           interactive,
+          zoom,
+          cfg.equipment_label_min_zoom,
         );
         entry.size = desired.size.width;
         entry.interactive = interactive;
         entry.iconId = desired.iconId;
         entry.iconColor = desired.iconColor;
         entry.iconUrl = iconUrl;
+        entry.label = desired.label;
       }
 
       const chunkSize = 80;
@@ -432,11 +477,13 @@ export function createYandex3Provider(): MapProvider {
             iconUrl,
             desired.size,
             interactive,
+            zoom,
+            cfg.equipment_label_min_zoom,
           );
           element.addEventListener("click", (event) => {
             event.stopPropagation();
             if (!interactive || !pointClick) return;
-            pointClick(id);
+            pointClick(element.dataset.clickId || id);
           });
           const coords = desired.feature.geometry.coordinates as number[];
           const marker = new YMapMarker({ id, coordinates: coords }, element);
@@ -449,6 +496,7 @@ export function createYandex3Provider(): MapProvider {
             iconId: desired.iconId,
             iconColor: desired.iconColor,
             iconUrl,
+            label: desired.label,
           });
         }
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
