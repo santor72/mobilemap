@@ -9,7 +9,7 @@
 
 ## Compose
 
-Сервис `db` (PostGIS 16). API получает `DATABASE_URL=postgresql://mobilemap:mobilemap@db:5432/mobilemap`.
+Сервис `mmapdb` (PostGIS 16). API получает `DATABASE_URL=postgresql://mobilemap:mobilemap@mmapdb:5432/mobilemap`.
 
 Миграции применяются при старте API (`schema_migrations` + `001_init.sql`).
 

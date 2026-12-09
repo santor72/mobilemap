@@ -1,5 +1,5 @@
 services:
-  db:
+  mmapdb:
     image: postgis/postgis:16-3.4
     environment:
       POSTGRES_USER: mobilemap
@@ -23,14 +23,14 @@ services:
     environment:
       ASSET_CACHE_DIR: /var/cache/mobilemap-assets
       TILE_CACHE_DIR: /var/lib/mobilemap/tiles
-      DATABASE_URL: postgresql://mobilemap:mobilemap@db:5432/mobilemap
+      DATABASE_URL: postgresql://mobilemap:mobilemap@mmapdb:5432/mobilemap
     volumes:
       - ./asset_cache:/var/cache/mobilemap-assets
       - ./tile_cache:/var/lib/mobilemap/tiles
     ports:
       - "8083:8000"
     depends_on:
-      db:
+      mmapdb:
         condition: service_healthy
     restart: unless-stopped
 

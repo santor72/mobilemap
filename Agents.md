@@ -61,7 +61,7 @@ backend python FastApi
 
 # Деплой
 
-Только Docker + Docker Compose. Сервисы: `db` (PostGIS), `api` (FastAPI), `web` (nginx + Vite static). Секреты и тюнинг — через `.env` на хосте, в образ не копировать.
+Только Docker + Docker Compose. Сервисы: `mmapdb` (PostGIS), `api` (FastAPI), `web` (nginx + Vite static). Секреты и тюнинг — через `.env` на хосте, в образ не копировать.
 
 # Аудитория и доступ
 
