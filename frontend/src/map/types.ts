@@ -34,6 +34,7 @@ export type MapProvider = {
     options: {
       interactivePoints: boolean;
       onPointClick?: (featureId: string) => void;
+      onLineClick?: (featureId: string) => void;
       generation: number;
       authHeader: string;
     },

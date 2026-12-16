@@ -146,6 +146,15 @@ class Settings(BaseSettings):
         default=120.0, alias="OPTICS_SOURCE_TIMEOUT_SECONDS"
     )
 
+    # NOC port graph. Header sent to NOC is Private-Token.
+    # Empty URL, token, or endpoint skips the topology pipeline.
+    noc_url: str = Field(default="", alias="NOC_URL")
+    noc_private_token: str = Field(default="", alias="NOC_Private-Token")
+    noc_topology_endpoint: str = Field(default="", alias="NOC_TOPOLOGY_ENDPOINT")
+    noc_timeout_seconds: float = Field(default=60.0, alias="NOC_TIMEOUT_SECONDS")
+    # Self-signed NOC installs need false. Default true.
+    noc_tls_verify: bool = Field(default=True, alias="NOC_TLS_VERIFY")
+
     asset_cache_dir: str = Field(default="/tmp/mobilemap-assets", alias="ASSET_CACHE_DIR")
 
     # Vision naming for icons (same names as get_iconname.py)

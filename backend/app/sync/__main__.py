@@ -16,6 +16,7 @@ async def _run(
     icons_only: bool,
     classify_only: bool,
     tiles_only: bool,
+    topology_only: bool,
     skip_icons: bool,
 ) -> None:
     from app.config import get_settings
@@ -101,6 +102,32 @@ async def _run(
                 print(json.dumps(out, ensure_ascii=False, indent=2))
             return
 
+        if topology_only:
+            from app.sync.noc_client import NocTopologyClient
+            from app.sync.topology import TopologySyncPipeline
+
+            pipeline = TopologySyncPipeline(settings, NocTopologyClient(settings))
+            if map_id:
+                result = await pipeline.sync_map(pool, map_id)
+                print(
+                    json.dumps(
+                        {"map_id": map_id, "topology": result},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+            else:
+                maps = await pool.fetch("SELECT id::text AS id FROM maps ORDER BY name")
+                out = []
+                for row in maps:
+                    mid = row["id"]
+                    try:
+                        out.append({"map_id": mid, "topology": await pipeline.sync_map(pool, mid)})
+                    except Exception as exc:  # noqa: BLE001 — report per map
+                        out.append({"map_id": mid, "error": str(exc)})
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+            return
+
         service = MapSyncService(
             settings,
             sync_icons=settings.sync_icons and not skip_icons,
@@ -134,22 +161,31 @@ def main() -> None:
         help="Rebuild raster line tile pyramids (network + poles, 1x + @2x)",
     )
     parser.add_argument(
+        "--topology-only",
+        action="store_true",
+        help="Fetch the NOC port graph and match it to equipment (no GIS sync)",
+    )
+    parser.add_argument(
         "--skip-icons",
         action="store_true",
         help="Skip vision icon pipeline during feature sync",
     )
     args = parser.parse_args()
     exclusive = sum(
-        bool(x) for x in (args.icons_only, args.classify_only, args.tiles_only)
+        bool(x)
+        for x in (args.icons_only, args.classify_only, args.tiles_only, args.topology_only)
     )
     if exclusive > 1:
-        parser.error("Use only one of --icons-only / --classify-only / --tiles-only")
+        parser.error(
+            "Use only one of --icons-only / --classify-only / --tiles-only / --topology-only"
+        )
     asyncio.run(
         _run(
             args.map_id,
             icons_only=args.icons_only,
             classify_only=args.classify_only,
             tiles_only=args.tiles_only,
+            topology_only=args.topology_only,
             skip_icons=args.skip_icons,
         )
     )

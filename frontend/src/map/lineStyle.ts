@@ -5,13 +5,13 @@ export function isBackboneLine(feature: MapFeature): boolean {
   return (feature.properties.classes ?? []).includes("backbone");
 }
 
-/** Draw others first so backbone ends up on top. */
+/** Draw others, then backbone, then topology links on top. */
 export function sortLinesForDraw(lines: MapFeature[]): MapFeature[] {
-  return [...lines].sort((a, b) => {
-    const ab = isBackboneLine(a) ? 1 : 0;
-    const bb = isBackboneLine(b) ? 1 : 0;
-    return ab - bb;
-  });
+  const rank = (feature: MapFeature): number => {
+    if (feature.properties.overlay === "network") return 2;
+    return isBackboneLine(feature) ? 1 : 0;
+  };
+  return [...lines].sort((a, b) => rank(a) - rank(b));
 }
 
 export type ResolvedLineStroke = {

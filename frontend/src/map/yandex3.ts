@@ -160,7 +160,9 @@ export function createYandex3Provider(): MapProvider {
   let activeGeneration = 0;
   let appConfig: AppConfig | null = null;
   let pointClick: ((id: string) => void) | null = null;
+  let lineClick: ((id: string) => void) | null = null;
   let interactive = false;
+  const hintedLines = new Set<string>();
   const renderedPoints = new Map<string, PointEntry>();
 
   const getViewport = (): Viewport => {
@@ -237,6 +239,16 @@ export function createYandex3Provider(): MapProvider {
       map.addChild(
         new YMapListener({
           onActionEnd: () => scheduleViewport(),
+        }),
+      );
+      map.addChild(
+        new YMapListener({
+          layer: "any",
+          onClick: (event: { entity?: { id?: string } }) => {
+            const id = event?.entity?.id;
+            if (id == null || !lineClick || !hintedLines.has(String(id))) return;
+            lineClick(String(id));
+          },
         }),
       );
     },
@@ -339,6 +351,7 @@ export function createYandex3Provider(): MapProvider {
       activeGeneration = generation;
       interactive = options.interactivePoints;
       pointClick = options.onPointClick ?? null;
+      lineClick = options.onLineClick ?? null;
 
       const { YMapCollection, YMapFeature, YMapMarker } = ymaps3;
       const zoom = getViewport().zoom;
@@ -505,6 +518,7 @@ export function createYandex3Provider(): MapProvider {
       clearCollection(linesCollection);
       linesCollection = new YMapCollection({});
       map.addChild(linesCollection);
+      hintedLines.clear();
 
       for (let i = 0; i < lines.length; i += chunkSize) {
         if (generation !== activeGeneration) return;
@@ -513,6 +527,8 @@ export function createYandex3Provider(): MapProvider {
           const style = feature.properties.style ?? {};
           const stroke = resolveLineStroke(style, isBackboneLine(feature));
           const color = hexToRgba(stroke.color, stroke.opacity);
+          const hint = feature.properties.hint?.trim();
+          if (hint) hintedLines.add(String(feature.id));
           linesCollection.addChild(
             new YMapFeature({
               id: String(feature.id),

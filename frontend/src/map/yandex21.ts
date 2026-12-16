@@ -180,6 +180,8 @@ function featureToOmObject(
 
   const line = (feature.geometry.coordinates as number[][]).map(toYandexCoords);
   const stroke = resolveLineStroke(style, isBackboneLine(feature));
+  const hint = (feature.properties.hint || "").trim();
+  const network = feature.properties.overlay === "network";
   return {
     type: "Feature",
     id: feature.id,
@@ -187,15 +189,17 @@ function featureToOmObject(
     properties: {
       featureId: feature.id,
       title: feature.properties.title ?? "",
+      hintContent: hint,
     },
     options: {
       strokeColor: stroke.color,
       strokeWidth: stroke.width,
       strokeOpacity: stroke.opacity,
-      zIndex: isBackboneLine(feature) ? 100 : 10,
+      zIndex: network ? 40 : isBackboneLine(feature) ? 100 : 10,
       hasBalloon: false,
-      hasHint: false,
-      cursor: "default",
+      hasHint: Boolean(hint),
+      openHintOnHover: Boolean(hint),
+      cursor: hint ? "pointer" : "default",
     },
   };
 }
@@ -217,6 +221,7 @@ export function createYandex21Provider(): MapProvider {
   let activeGeneration = 0;
   let clickHandlerAttached = false;
   let pointClick: ((id: string) => void) | null = null;
+  let lineClick: ((id: string) => void) | null = null;
   let interactive = false;
   let appConfig: AppConfig | null = null;
   let lineTiles: LineTilesConfig | null = null;
@@ -461,6 +466,7 @@ export function createYandex21Provider(): MapProvider {
       activeGeneration = generation;
       interactive = options.interactivePoints;
       pointClick = options.onPointClick ?? null;
+      lineClick = options.onLineClick ?? null;
       const zoom = getViewport().zoom;
       const rasterLines = Boolean(lineTiles);
 
@@ -471,6 +477,13 @@ export function createYandex21Provider(): MapProvider {
           const obj = pointsOm.objects.getById(objectId);
           const featureId = obj?.properties?.featureId ?? objectId;
           pointClick(String(featureId));
+        });
+        linesOm.objects.events.add("click", (e: any) => {
+          if (!lineClick) return;
+          const objectId = e.get("objectId");
+          const obj = linesOm.objects.getById(objectId);
+          if (!obj?.properties?.hintContent) return;
+          lineClick(String(objectId));
         });
         clickHandlerAttached = true;
       }

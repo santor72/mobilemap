@@ -9,6 +9,7 @@ import {
   type FeaturesResponse,
   type FiberTrace,
   type LayerRow,
+  type MapFeature,
   type OpticalScheme,
 } from "./api/client";
 import { createMapProvider, type MapProvider, type Viewport } from "./map";
@@ -50,8 +51,11 @@ let selectedLayerIds: Set<string> = new Set();
 let lineTilePrefs: StoredLineTiles = { network: true, poles: false };
 let lineTileVersion: string | null = null;
 let equipmentLayer = false;
+let networkLayer = false;
 let suspendedFiber: { trace: FiberTrace; featureId: string } | null = null;
 let equipmentCache: { mapId: string; data: FeaturesResponse } | null = null;
+let networkCache: { mapId: string; data: FeaturesResponse } | null = null;
+let renderedFeatures: MapFeature[] = [];
 let fetchAbort: AbortController | null = null;
 let renderGeneration = 0;
 let auth: BasicAuth;
@@ -98,6 +102,20 @@ function showShell(): void {
 function closeCard(): void {
   cardEl.classList.add("hidden");
   cardEl.innerHTML = "";
+}
+
+function showLinkCard(text: string): void {
+  cardEl.innerHTML = `
+    <button type="button" class="close" aria-label="Закрыть">×</button>
+    <h2>Связь</h2>
+    <p>${escapeHtml(text)}</p>
+  `;
+  cardEl.querySelector(".close")?.addEventListener("click", closeCard);
+  cardEl.classList.remove("hidden");
+}
+
+function overlayActive(): boolean {
+  return equipmentLayer || networkLayer;
 }
 
 function closeOpticalScheme(): void {
@@ -311,6 +329,21 @@ async function openOpticalScheme(featureId: string): Promise<void> {
   }
 }
 
+function networkLinksFor(nodeId: string): string[] {
+  const out: string[] = [];
+  for (const feature of renderedFeatures) {
+    if (feature.properties.overlay !== "network" || feature.geometry.type !== "LineString") {
+      continue;
+    }
+    const parts = String(feature.id).split(":");
+    if (parts[0] !== "link" || parts.length !== 3) continue;
+    if (parts[1] !== nodeId && parts[2] !== nodeId) continue;
+    const hint = feature.properties.hint?.trim();
+    if (hint) out.push(hint);
+  }
+  return out;
+}
+
 async function openCard(featureId: string): Promise<void> {
   try {
     const detail = await api.getFeature(featureId);
@@ -318,10 +351,15 @@ async function openCard(featureId: string): Promise<void> {
     const deviceList = devices.length
       ? `<ul class="card-devices">${devices.map((name) => `<li>${escapeHtml(name)}</li>`).join("")}</ul>`
       : "";
+    const links = networkLinksFor(featureId);
+    const linkBlock = links.length
+      ? `<h3>Связи</h3><p>${escapeHtml(links.join("\n\n"))}</p>`
+      : "";
     cardEl.innerHTML = `
       <button type="button" class="close" aria-label="Закрыть">×</button>
       <h2>${escapeHtml(detail.title || detail.id)}</h2>
       ${deviceList}
+      ${linkBlock}
       <p>${escapeHtml(detail.layer_name || "")}${detail.number != null ? ` · №${detail.number}` : ""}</p>
       <p>${escapeHtml(detail.description || "Нет описания")}</p>
       ${detail.optical ? `<button type="button" class="optical-open">Схема коммутации</button>` : ""}
@@ -431,31 +469,50 @@ function renderLayers(): void {
     label.append(input, document.createTextNode(` ${layer.name}`));
     layersList.append(label);
   }
-  lockGisLayers(equipmentLayer);
+  lockGisLayers(overlayActive());
 }
 
-function renderEquipmentToggle(): void {
+function renderOverlayToggles(): void {
   equipmentLayerEl.innerHTML = "";
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.checked = equipmentLayer;
-  input.addEventListener("change", () => {
-    equipmentLayer = input.checked;
-    lockGisLayers(equipmentLayer);
-    if (equipmentLayer) {
-      closeCard();
-      suspendFiberOverlay();
-    } else {
-      equipmentCache = null;
-    }
-    applyLineTilesToMap();
-    void refreshFeatures().then(() => {
-      if (!equipmentLayer) resumeFiberOverlay();
+  const items: { label: string; get: () => boolean; set: (on: boolean) => void }[] = [
+    {
+      label: "Оборудование",
+      get: () => equipmentLayer,
+      set: (on) => {
+        equipmentLayer = on;
+        if (!on) equipmentCache = null;
+      },
+    },
+    {
+      label: "Сеть",
+      get: () => networkLayer,
+      set: (on) => {
+        networkLayer = on;
+        if (!on) networkCache = null;
+      },
+    },
+  ];
+  for (const item of items) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = item.get();
+    input.addEventListener("change", () => {
+      const turnedOn = input.checked;
+      item.set(turnedOn);
+      lockGisLayers(overlayActive());
+      if (turnedOn) {
+        closeCard();
+        suspendFiberOverlay();
+      }
+      applyLineTilesToMap();
+      void refreshFeatures().then(() => {
+        if (!overlayActive()) resumeFiberOverlay();
+      });
     });
-  });
-  label.append(input, document.createTextNode(" Оборудование"));
-  equipmentLayerEl.append(label);
+    label.append(input, document.createTextNode(` ${item.label}`));
+    equipmentLayerEl.append(label);
+  }
 }
 
 function lockGisLayers(locked: boolean): void {
@@ -472,7 +529,7 @@ function isRasterLines(): boolean {
 }
 
 function applyLineTilesToMap(): void {
-  if (equipmentLayer) {
+  if (overlayActive()) {
     mapProvider.setLineTiles(null);
     return;
   }
@@ -512,7 +569,7 @@ function renderLineTileControls(): void {
     label.append(input, document.createTextNode(` ${item.label}`));
     lineTilesList.append(label);
   }
-  lockGisLayers(equipmentLayer);
+  lockGisLayers(overlayActive());
   if (!lineTileVersion) {
     const hint = document.createElement("p");
     hint.className = "line-tiles-hint";
@@ -570,6 +627,83 @@ async function selectMap(mapId: string): Promise<void> {
   await refreshFeatures();
 }
 
+async function loadEquipment(mapId: string, signal: AbortSignal): Promise<FeaturesResponse> {
+  const cached = equipmentCache?.mapId === mapId ? equipmentCache.data : null;
+  if (cached) return cached;
+  const data = await api.getActiveEquipment(mapId, signal);
+  if (data.meta?.ready !== false) equipmentCache = { mapId, data };
+  return data;
+}
+
+async function loadNetwork(mapId: string, signal: AbortSignal): Promise<FeaturesResponse> {
+  const cached = networkCache?.mapId === mapId ? networkCache.data : null;
+  if (cached) return cached;
+  const data = await api.getNetworkTopology(mapId, signal);
+  if (data.meta?.ready !== false) networkCache = { mapId, data };
+  return data;
+}
+
+function mergeOverlayFeatures(
+  equipment: FeaturesResponse | null,
+  network: FeaturesResponse | null,
+): FeaturesResponse {
+  const features: MapFeature[] = [];
+  // Both on → network owns icons; equipment contributes cables only.
+  const hideEquipmentPoints = Boolean(equipment && network);
+  if (equipment) {
+    for (const feature of equipment.features) {
+      if (hideEquipmentPoints && feature.geometry.type === "Point") continue;
+      features.push(feature);
+    }
+  }
+  if (network) {
+    features.push(...network.features);
+  }
+  return { type: "FeatureCollection", features, truncated: false, thinned: false };
+}
+
+function overlayStatus(
+  equipment: FeaturesResponse | null,
+  network: FeaturesResponse | null,
+): { text: string; warn: boolean } {
+  const parts: string[] = [];
+  let warn = false;
+  if (equipment) {
+    if (equipment.meta?.ready === false) {
+      parts.push("оборудование ещё не посчитано");
+      warn = true;
+    } else {
+      const v1 = Number(equipment.meta?.v1_lines ?? 0);
+      const v2 = Number(equipment.meta?.v2_lines ?? 0);
+      parts.push(v1 || v2 ? `V1 ${v1} · V2 ${v2}` : "нет кабелей");
+    }
+  }
+  if (network) {
+    if (network.meta?.ready === false) {
+      parts.push("сеть ещё не посчитана");
+      warn = true;
+    } else {
+      const links = Number(network.meta?.link_count ?? 0);
+      parts.push(links ? `связи ${links}` : "нет связей");
+    }
+  }
+  return { text: parts.join(" · "), warn };
+}
+
+function renderOptions(generation: number, interactive: boolean) {
+  return {
+    interactivePoints: interactive,
+    onPointClick: (id: string) => void openCard(id),
+    onLineClick: (id: string) => {
+      const feature = renderedFeatures.find((item) => String(item.id) === id);
+      const hint = feature?.properties.hint?.trim();
+      if (hint) showLinkCard(hint);
+    },
+    generation,
+    authHeader: authHeader(auth),
+  };
+}
+
 async function refreshFeatures(): Promise<void> {
   if (!currentMapId) return;
   fetchAbort?.abort();
@@ -587,35 +721,20 @@ async function refreshFeatures(): Promise<void> {
     selectedLayerIds.size === layers.length ? null : [...selectedLayerIds];
 
   setStatus("Загрузка…");
-  if (equipmentLayer) {
+  if (overlayActive()) {
     try {
-      let data =
-        equipmentCache?.mapId === currentMapId ? equipmentCache.data : null;
-      if (!data) {
-        data = await api.getActiveEquipment(currentMapId, controller.signal);
-        if (data.meta?.ready !== false) {
-          equipmentCache = { mapId: currentMapId, data };
-        }
-      }
+      const mapId = currentMapId;
+      const [equipmentData, networkData] = await Promise.all([
+        equipmentLayer ? loadEquipment(mapId, controller.signal) : Promise.resolve(null),
+        networkLayer ? loadNetwork(mapId, controller.signal) : Promise.resolve(null),
+      ]);
       if (controller.signal.aborted || generation !== renderGeneration) return;
-      await mapProvider.renderFeatures(data, {
-        interactivePoints: true,
-        onPointClick: (id) => void openCard(id),
-        generation,
-        authHeader: authHeader(auth),
-      });
+      const data = mergeOverlayFeatures(equipmentData, networkData);
+      renderedFeatures = data.features;
+      await mapProvider.renderFeatures(data, renderOptions(generation, true));
       if (generation !== renderGeneration) return;
-      if (data.meta?.ready === false) {
-        setStatus("Слой оборудования ещё не посчитан. Запустите синхронизацию.", true);
-        return;
-      }
-      const v1 = Number(data.meta?.v1_lines ?? 0);
-      const v2 = Number(data.meta?.v2_lines ?? 0);
-      setStatus(
-        v1 || v2
-          ? `V1 ${v1} кабелей · V2 ${v2} кабелей`
-          : "Нет кабелей между устройствами",
-      );
+      const status = overlayStatus(equipmentData, networkData);
+      setStatus(status.text, status.warn);
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       if (err instanceof ApiError && err.status === 401) {
@@ -639,12 +758,8 @@ async function refreshFeatures(): Promise<void> {
 
     // Allowlisted overview points are clickable; full set after detail / second threshold.
     const interactive = pointsInteractiveAtZoom(config, viewport.zoom);
-    await mapProvider.renderFeatures(data, {
-      interactivePoints: interactive,
-      onPointClick: (id) => void openCard(id),
-      generation,
-      authHeader: authHeader(auth),
-    });
+    renderedFeatures = data.features;
+    await mapProvider.renderFeatures(data, renderOptions(generation, interactive));
 
     if (generation !== renderGeneration) return;
     const incomplete = data.truncated || data.thinned;
@@ -707,7 +822,7 @@ async function bootstrap(session: BasicAuth): Promise<void> {
   }
 
   showShell();
-  renderEquipmentToggle();
+  renderOverlayToggles();
   await selectMap(initial);
 }
 

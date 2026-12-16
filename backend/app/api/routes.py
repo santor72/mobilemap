@@ -407,6 +407,25 @@ async def map_optical_active(
     return await active_equipment_collection(pool, map_id)
 
 
+@router.get("/maps/{map_id}/network")
+async def map_network(
+    map_id: str,
+    _: Annotated[str, Depends(require_basic_auth)],
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Port links between equipment that matched the NOC graph by IP."""
+    from app.topology.store import network_collection
+
+    pool = _optical_pool(settings)
+    exists = await pool.fetchval("SELECT 1 FROM maps WHERE id = $1::uuid", map_id)
+    if not exists:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MAP_NOT_FOUND", "error": "Map not found"},
+        )
+    return await network_collection(pool, map_id)
+
+
 @router.get("/maps/{map_id}/optical/devices")
 async def map_optical_devices(
     map_id: str,

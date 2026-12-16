@@ -121,8 +121,12 @@ export type MapFeature = {
     classes?: string[];
     /** Map object click opens this feature (node) instead of `id`. */
     clickId?: string;
-    /** Draw `title` beside the point. Equipment layer only. */
+    /** Draw `title` beside the point. Equipment and network layers. */
     showLabel?: boolean;
+    /** Port pairs for a topology link. Shown on hover and in the card. */
+    hint?: string;
+    /** `network` draws above cables and opens the link card. */
+    overlay?: "network";
   };
 };
 
@@ -234,6 +238,8 @@ export function createApi(auth: BasicAuth) {
       ),
     getActiveEquipment: (mapId: string, signal?: AbortSignal) =>
       request<FeaturesResponse>(auth, `/api/maps/${mapId}/optical/active`, {}, signal),
+    getNetworkTopology: (mapId: string, signal?: AbortSignal) =>
+      request<FeaturesResponse>(auth, `/api/maps/${mapId}/network`, {}, signal),
     getTilesMeta: (mapId: string, signal?: AbortSignal) =>
       request<TilesMeta>(auth, `/api/maps/${mapId}/tiles/meta`, {}, signal),
     assetUrl: (assetId: string) => `/api/assets/${assetId}`,

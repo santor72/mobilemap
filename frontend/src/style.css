@@ -190,9 +190,15 @@ body,
   z-index: 3;
 }
 
-.card h2 {
+.card h2,
+.card h3 {
   margin: 0 0 0.35rem;
   font-size: 1rem;
+}
+
+.card h3 {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
 }
 
 .card-devices {

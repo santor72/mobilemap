@@ -11,8 +11,10 @@ from app.data.processing import extract_style
 from app.db import get_pool
 from app.sync.icons import IconSyncPipeline
 from app.optics.store import rebuild_active_projection
+from app.sync.noc_client import NocTopologyClient
 from app.sync.optics_apply import apply_optical_dump
 from app.sync.optics_source import OpticsSourceClient
+from app.sync.topology import TopologySyncPipeline
 
 MAX_SUBDIVIDE_DEPTH = 8
 MIN_CELL_DEG = 0.002  # ~200m
@@ -80,6 +82,7 @@ class MapSyncService:
     def __init__(self, settings: Settings, *, sync_icons: bool | None = None) -> None:
         self._settings = settings
         self._gis = GisReader(settings)
+        self._noc = NocTopologyClient(settings)
         self._sync_icons = (
             settings.sync_icons if sync_icons is None else sync_icons
         )
@@ -127,6 +130,7 @@ class MapSyncService:
                 if exc.code == "MAP_EMPTY":
                     await self._swap_empty(pool, run_id, map_id, map_row, layers)
                     stats["optics"] = await self._sync_optics(pool, map_id)
+                    stats["topology"] = await self._sync_topology(pool, map_id)
                     return await self._finish(pool, run_id, "ok", stats)
                 raise
 
@@ -235,6 +239,7 @@ class MapSyncService:
                 ).sync_map_icons(map_id)
                 stats["icons"] = icon_stats
             stats["optics"] = await self._sync_optics(pool, map_id)
+            stats["topology"] = await self._sync_topology(pool, map_id)
             return await self._finish(pool, run_id, "ok", stats)
         except Exception as exc:
             await self._finish(pool, run_id, "error", stats, error=str(exc))
@@ -333,6 +338,13 @@ class MapSyncService:
             "active_v2_devices": active["v2_devices"],
             "active_v2_cables": active["v2_cables"],
         }
+
+    async def _sync_topology(self, pool: Any, map_id: str) -> dict[str, Any]:
+        """NOC failure stays in stats. The GIS sync and the previous graph stay."""
+        try:
+            return await TopologySyncPipeline(self._settings, self._noc).sync_map(pool, map_id)
+        except Exception as exc:
+            return {"error": str(exc)}
 
     async def _finish(
         self,
